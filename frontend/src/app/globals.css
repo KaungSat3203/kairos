@@ -1,0 +1,82 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
+
+:root {
+  color-scheme: light;
+  --background: #f7f9fc;
+  --foreground: #172334;
+  --surface: #ffffff;
+  --surface-elevated: #ffffff;
+  --border: #e3e8ef;
+  --text-secondary: #5d6b7d;
+  --text-muted: #8793a3;
+  --danger: #b93842;
+  --danger-surface: #fff0f1;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-surface: var(--surface);
+  --color-surface-elevated: var(--surface-elevated);
+  --color-border: var(--border);
+  --color-secondary: var(--text-secondary);
+  --color-muted: var(--text-muted);
+  --color-danger: var(--danger);
+  --color-danger-surface: var(--danger-surface);
+  --color-brand-cyan: #01ccfe;
+  --color-brand-azure: #039af8;
+  --color-brand-blue: #0a4fcb;
+  --color-brand-indigo: #0d3ba9;
+  --color-brand-violet: #6845d5;
+  --color-success: #22a879;
+  --color-warning: #e9a23b;
+  --font-sans: var(--font-sora);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --background: #171a20;
+    --foreground: #f4f7fb;
+    --surface: #20242c;
+    --surface-elevated: #292f39;
+    --border: #394352;
+    --text-secondary: #aab5c6;
+    --text-muted: #748196;
+    --danger: #ff8a91;
+    --danger-surface: #3a2429;
+  }
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --background: #f7f9fc;
+  --foreground: #172334;
+  --surface: #ffffff;
+  --surface-elevated: #ffffff;
+  --border: #e3e8ef;
+  --text-secondary: #5d6b7d;
+  --text-muted: #8793a3;
+  --danger: #b93842;
+  --danger-surface: #fff0f1;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --background: #171a20;
+  --foreground: #f4f7fb;
+  --surface: #20242c;
+  --surface-elevated: #292f39;
+  --border: #394352;
+  --text-secondary: #aab5c6;
+  --text-muted: #748196;
+  --danger: #ff8a91;
+  --danger-surface: #3a2429;
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+}

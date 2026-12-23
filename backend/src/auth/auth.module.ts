@@ -1,0 +1,22 @@
+import { Module } from '@nestjs/common';
+import { PrismaModule } from '../prisma/prisma.module.js';
+import { AuthController } from './auth.controller.js';
+import { AuthService } from './auth.service.js';
+import { PasswordService } from './password.service.js';
+import { UsersRepository } from './users.repository.js';
+import { JwtService } from './jwt.service.js';
+import { JwtAuthGuard } from './jwt-auth.guard.js';
+
+@Module({
+  imports: [PrismaModule],
+  controllers: [AuthController],
+  providers: [
+    AuthService,
+    UsersRepository,
+    PasswordService,
+    JwtService,
+    JwtAuthGuard,
+  ],
+  exports: [PasswordService, JwtService, JwtAuthGuard],
+})
+export class AuthModule {}
