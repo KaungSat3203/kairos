@@ -33,6 +33,14 @@ export class TasksService {
     });
   }
 
+  findDueInRange(userId: string, startDate: string, endDate: string) {
+    return this.tasksRepository.findDueInRange(userId, startDate, endDate);
+  }
+
+  findAllForPlanned(userId: string) {
+    return this.tasksRepository.findAllForPlanned(userId);
+  }
+
   async findById(userId: string, id: string) {
     const task = await this.tasksRepository.findById(userId, id);
     if (!task) {

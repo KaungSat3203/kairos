@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { FormEvent, Suspense, useState } from "react";
 import { apiRequest } from "@/lib/api";
 import { AuthUser, storeAuth } from "@/lib/auth";
+import { detectBrowserTimezone } from "@/lib/time-zone";
 
 type LoginResponse = {
   accessToken: string;
@@ -25,9 +26,14 @@ function LoginForm() {
     setLoading(true);
 
     try {
+      const timeZone = detectBrowserTimezone();
       const result = await apiRequest<LoginResponse>("/auth/login", {
         method: "POST",
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({
+          email,
+          password,
+          ...(timeZone ? { timeZone } : {}),
+        }),
       });
       storeAuth(result.accessToken, result.user);
       router.push("/dashboard");

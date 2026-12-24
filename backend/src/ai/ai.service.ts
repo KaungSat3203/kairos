@@ -9,6 +9,7 @@ import { Prisma } from '../generated/prisma/client.js';
 import { MessagesRepository } from './messages.repository.js';
 import { AiToolRegistry } from './ai-tool.registry.js';
 import { UpdateConversationDto } from './dto/update-conversation.dto.js';
+import { UsersRepository } from '../auth/users.repository.js';
 
 const DEFAULT_HISTORY_LIMIT = 12;
 
@@ -21,19 +22,66 @@ export class AiService {
     private readonly conversationsRepository: ConversationsRepository,
     private readonly messagesRepository: MessagesRepository,
     private readonly aiToolRegistry: AiToolRegistry,
+    private readonly usersRepository: UsersRepository,
   ) {
     const configuredLimit = Number(
       process.env.AI_CONVERSATION_HISTORY_LIMIT ?? DEFAULT_HISTORY_LIMIT,
     );
     if (!Number.isSafeInteger(configuredLimit) || configuredLimit < 1) {
-      throw new Error('AI_CONVERSATION_HISTORY_LIMIT must be a positive integer');
+      throw new Error(
+        'AI_CONVERSATION_HISTORY_LIMIT must be a positive integer',
+      );
     }
     this.historyLimit = configuredLimit;
   }
 
-  async chat(userId: string, message: string, conversationId?: string) {
+  async chat(
+    userId: string,
+    message: string,
+    conversationId?: string,
+    clientMessageId?: string,
+  ) {
     let conversation;
-    if (conversationId) {
+    const requestMessages = clientMessageId
+      ? await this.messagesRepository.findByClientMessageId(
+          userId,
+          clientMessageId,
+        )
+      : [];
+    const existingUserMessage = requestMessages.find(
+      ({ role }) => role === 'user',
+    );
+    if (existingUserMessage) {
+      if (existingUserMessage.content !== message) {
+        throw new BadRequestException(
+          'A client message ID cannot be reused for different content',
+        );
+      }
+      if (
+        conversationId &&
+        existingUserMessage.conversationId !== conversationId
+      ) {
+        throw new BadRequestException(
+          'A client message ID cannot be reused in another conversation',
+        );
+      }
+      conversation = await this.conversationsRepository.findById(
+        userId,
+        existingUserMessage.conversationId,
+      );
+      if (!conversation) {
+        throw new NotFoundException('Conversation not found');
+      }
+      const existingAssistantMessage = requestMessages.find(
+        ({ role }) => role === 'assistant',
+      );
+      if (existingAssistantMessage) {
+        return {
+          conversationId: conversation.id,
+          reply: existingAssistantMessage.content,
+        };
+      }
+    } else if (conversationId) {
       conversation = await this.conversationsRepository.findById(
         userId,
         conversationId,
@@ -47,23 +95,55 @@ export class AiService {
       conversation = await this.conversationsRepository.create(userId, title);
     }
 
-    await this.messagesRepository.create(conversation.id, 'user', message);
+    if (!existingUserMessage) {
+      if (clientMessageId) {
+        await this.messagesRepository.create(
+          conversation.id,
+          'user',
+          message,
+          clientMessageId,
+        );
+      } else {
+        await this.messagesRepository.create(conversation.id, 'user', message);
+      }
+    }
     const history = await this.messagesRepository.findByConversation(
       conversation.id,
       this.historyLimit,
     );
+    const assistantContext =
+      await this.usersRepository.findAssistantContext(userId);
+    if (!assistantContext) throw new NotFoundException('User not found');
     const response = await this.openAiProvider.chat(
       userId,
       history.map(({ role, content }) => ({ role, content })),
       this.aiToolRegistry.definitions(),
       (name, argumentsJson) =>
         this.aiToolRegistry.execute(name, argumentsJson, userId),
+      assistantContext.timeZone,
+      assistantContext.aiName,
+      {
+        personality: assistantContext.assistantPersonality,
+        responseStyle: assistantContext.assistantResponseStyle,
+        language: assistantContext.assistantLanguage,
+        timeFormat: assistantContext.timeFormat,
+        dateFormat: assistantContext.dateFormat,
+      },
     );
-    await this.messagesRepository.create(
-      conversation.id,
-      'assistant',
-      response.reply,
-    );
+    if (clientMessageId) {
+      await this.messagesRepository.create(
+        conversation.id,
+        'assistant',
+        response.reply,
+        clientMessageId,
+      );
+    } else {
+      await this.messagesRepository.create(
+        conversation.id,
+        'assistant',
+        response.reply,
+      );
+    }
     return { conversationId: conversation.id, reply: response.reply };
   }
 

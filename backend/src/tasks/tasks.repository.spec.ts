@@ -115,6 +115,28 @@ describe('TasksRepository', () => {
     expect(prisma.task.count).toHaveBeenCalledWith({ where });
   });
 
+  it('retrieves all tasks for Planned without inventing due dates or changing ownership', async () => {
+    const tasks = [
+      {
+        id: 'task_123',
+        title: 'Unscheduled task',
+        description: null,
+        completed: false,
+        priority: 'medium',
+        dueDate: null,
+        createdAt: new Date('2026-01-01T00:00:00.000Z'),
+        updatedAt: new Date('2026-01-01T00:00:00.000Z'),
+      },
+    ];
+    prisma.task.findMany.mockResolvedValue(tasks);
+
+    await expect(repository.findAllForPlanned(userId)).resolves.toEqual(tasks);
+    expect(prisma.task.findMany).toHaveBeenCalledWith({
+      where: { userId },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    });
+  });
+
   it('updates and deletes tasks by ID', async () => {
     const task = {
       id: 'task_123',

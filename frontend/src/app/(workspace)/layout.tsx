@@ -1,4 +1,6 @@
+import { Suspense } from "react";
 import type { ReactNode } from "react";
+import { WorkspaceSkeleton } from "@/components/loading-skeletons";
 import WorkspaceLayout from "@/components/workspace-layout";
 
 export default function AuthenticatedWorkspaceLayout({
@@ -6,5 +8,9 @@ export default function AuthenticatedWorkspaceLayout({
 }: {
   children: ReactNode;
 }) {
-  return <WorkspaceLayout>{children}</WorkspaceLayout>;
+  return (
+    <Suspense fallback={<WorkspaceSkeleton />}>
+      <WorkspaceLayout>{children}</WorkspaceLayout>
+    </Suspense>
+  );
 }

@@ -6,16 +6,36 @@ import { MessageRole } from '../generated/prisma/client.js';
 export class MessagesRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  create(conversationId: string, role: MessageRole, content: string) {
+  create(
+    conversationId: string,
+    role: MessageRole,
+    content: string,
+    clientMessageId?: string,
+  ) {
     return this.prisma.$transaction(async (prisma) => {
       const message = await prisma.message.create({
-        data: { conversationId, role, content },
+        data: {
+          conversationId,
+          role,
+          content,
+          ...(clientMessageId ? { clientMessageId } : {}),
+        },
       });
       await prisma.conversation.update({
         where: { id: conversationId },
         data: { updatedAt: new Date() },
       });
       return message;
+    });
+  }
+
+  findByClientMessageId(userId: string, clientMessageId: string) {
+    return this.prisma.message.findMany({
+      where: {
+        clientMessageId,
+        conversation: { is: { userId } },
+      },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     });
   }
 

@@ -1,11 +1,50 @@
 import {
   BadRequestException,
+  HttpException,
   Injectable,
   Logger,
-  type HttpException,
 } from '@nestjs/common';
 import { performance } from 'node:perf_hooks';
+import { Prisma } from '../generated/prisma/client.js';
 import { TasksService } from '../tasks/tasks.service.js';
+import { EventsService } from '../events/events.service.js';
+
+function sanitizeDiagnosticText(value: string) {
+  return value
+    .replace(/postgres(?:ql)?:\/\/[^\s"'<>]+/gi, '[REDACTED_DATABASE_URL]')
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi, 'Bearer [REDACTED]')
+    .replace(
+      /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g,
+      '[REDACTED_TOKEN]',
+    )
+    .replace(
+      /\b(password|passwd|token|secret|api[_-]?key|authorization)\b(\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi,
+      '$1$2[REDACTED]',
+    )
+    .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, '[REDACTED_EMAIL]')
+    .slice(0, 8000);
+}
+
+function sanitizeDiagnosticValue(value: unknown): unknown {
+  if (typeof value === 'string') return sanitizeDiagnosticText(value);
+  if (Array.isArray(value)) {
+    return value.slice(0, 30).map(sanitizeDiagnosticValue);
+  }
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value)
+        .filter(
+          ([key]) =>
+            !/\b(password|passwd|token|secret|authorization|params?)\b/i.test(
+              key,
+            ),
+        )
+        .slice(0, 50)
+        .map(([key, item]) => [key, sanitizeDiagnosticValue(item)]),
+    );
+  }
+  return value;
+}
 
 export interface AiToolDefinition {
   name: string;
@@ -28,7 +67,10 @@ export type AiToolExecutor = (
 export class AiToolRegistry {
   private readonly logger = new Logger(AiToolRegistry.name);
 
-  constructor(private readonly tasksService: TasksService) {}
+  constructor(
+    private readonly tasksService: TasksService,
+    private readonly eventsService: EventsService,
+  ) {}
 
   definitions(): AiToolDefinition[] {
     return [
@@ -117,6 +159,101 @@ export class AiToolRegistry {
           additionalProperties: false,
         },
       },
+      {
+        name: 'create_event',
+        description:
+          "Schedule an event for the authenticated user. startAt and endAt must be local YYYY-MM-DDTHH:mm times in the user's configured time zone. Do not invent missing date or duration details. approved must be true only when the user explicitly requested scheduling.",
+        parameters: {
+          type: 'object',
+          properties: {
+            title: { type: 'string', minLength: 1, maxLength: 200 },
+            description: { type: 'string', maxLength: 2000 },
+            startAt: {
+              type: 'string',
+              pattern: '^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}$',
+            },
+            endAt: {
+              type: 'string',
+              pattern: '^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}$',
+            },
+            approved: { type: 'boolean', const: true },
+          },
+          required: ['title', 'startAt', 'endAt', 'approved'],
+          additionalProperties: false,
+        },
+      },
+      {
+        name: 'get_events',
+        description:
+          "Retrieve the authenticated user's events, optionally within inclusive local calendar dates in the user's configured time zone.",
+        parameters: {
+          type: 'object',
+          properties: {
+            startDate: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' },
+            endDate: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' },
+          },
+          additionalProperties: false,
+        },
+      },
+      {
+        name: 'update_event',
+        description:
+          "Update an event owned by the authenticated user. Identify it by id, or by its exact eventTitle and originalStartAt local time from the user's configured time zone. New startAt/endAt values are local YYYY-MM-DDTHH:mm. Never move an event as a response to a conflict unless the user explicitly chooses that change.",
+        parameters: {
+          type: 'object',
+          properties: {
+            id: { type: 'string', minLength: 1 },
+            eventTitle: { type: 'string', minLength: 1, maxLength: 200 },
+            originalStartAt: {
+              type: 'string',
+              pattern: '^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}$',
+            },
+            title: { type: 'string', minLength: 1, maxLength: 200 },
+            description: {
+              anyOf: [{ type: 'string', maxLength: 2000 }, { type: 'null' }],
+            },
+            startAt: {
+              type: 'string',
+              pattern: '^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}$',
+            },
+            endAt: {
+              type: 'string',
+              pattern: '^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}$',
+            },
+            approved: { type: 'boolean', const: true },
+          },
+          required: ['approved'],
+          additionalProperties: false,
+        },
+      },
+      {
+        name: 'cancel_event',
+        description:
+          'Cancel an event owned by the authenticated user. Only call after a clear user request to cancel.',
+        parameters: {
+          type: 'object',
+          properties: {
+            id: { type: 'string', minLength: 1 },
+            approved: { type: 'boolean', const: true },
+          },
+          required: ['id', 'approved'],
+          additionalProperties: false,
+        },
+      },
+      {
+        name: 'check_schedule',
+        description:
+          "Retrieve scheduled events and task deadlines separately for an inclusive local date range in the user's configured time zone. Events reserve time; task due dates do not.",
+        parameters: {
+          type: 'object',
+          properties: {
+            startDate: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' },
+            endDate: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' },
+          },
+          required: ['startDate', 'endDate'],
+          additionalProperties: false,
+        },
+      },
     ];
   }
 
@@ -137,19 +274,36 @@ export class AiToolRegistry {
       });
       return result;
     } catch (error) {
-      const httpError = error as Partial<HttpException>;
+      const isPrismaKnownError =
+        error instanceof Prisma.PrismaClientKnownRequestError;
+      const developmentDiagnostics = process.env.NODE_ENV === 'development';
       this.logger.warn('AI tool execution failed', {
         event: 'ai_tool_execution',
         success: false,
         toolName: name,
         userId,
         durationMs: Math.round((performance.now() - startedAt) * 100) / 100,
-        errorCode:
-          typeof httpError.getStatus === 'function'
-            ? String(httpError.getStatus())
+        errorCode: isPrismaKnownError
+          ? error.code
+          : error instanceof HttpException
+            ? String(error.getStatus())
             : error instanceof Error
               ? error.constructor.name
               : 'UnknownError',
+        ...(isPrismaKnownError
+          ? {
+              prismaCode: error.code,
+              ...(developmentDiagnostics
+                ? {
+                    prismaMessage: sanitizeDiagnosticText(error.message),
+                    prismaMeta: sanitizeDiagnosticValue(error.meta),
+                    prismaStack: error.stack
+                      ? sanitizeDiagnosticText(error.stack)
+                      : undefined,
+                  }
+                : {}),
+            }
+          : {}),
       });
       throw error;
     }
@@ -361,7 +515,197 @@ export class AiToolRegistry {
       return this.tasksService.update(userId, values.id, { completed: true });
     }
 
+    if (name === 'create_event') {
+      if (values.approved !== true) {
+        throw new BadRequestException(
+          'Event creation requires explicit user approval',
+        );
+      }
+      if (
+        typeof values.title !== 'string' ||
+        values.title.trim().length === 0 ||
+        values.title.length > 200 ||
+        typeof values.startAt !== 'string' ||
+        !this.isValidLocalDateTime(values.startAt) ||
+        typeof values.endAt !== 'string' ||
+        !this.isValidLocalDateTime(values.endAt) ||
+        (values.description !== undefined &&
+          (typeof values.description !== 'string' ||
+            values.description.length > 2000)) ||
+        Object.keys(values).some(
+          (key) =>
+            !['title', 'description', 'startAt', 'endAt', 'approved'].includes(
+              key,
+            ),
+        )
+      ) {
+        throw new BadRequestException('Invalid create_event arguments');
+      }
+      return this.eventsService.create(userId, {
+        title: values.title.trim(),
+        ...(typeof values.description === 'string'
+          ? { description: values.description }
+          : {}),
+        startAt: values.startAt,
+        endAt: values.endAt,
+      });
+    }
+
+    if (name === 'get_events') {
+      if (
+        (values.startDate !== undefined &&
+          (typeof values.startDate !== 'string' ||
+            !this.isValidCalendarDate(values.startDate))) ||
+        (values.endDate !== undefined &&
+          (typeof values.endDate !== 'string' ||
+            !this.isValidCalendarDate(values.endDate))) ||
+        Object.keys(values).some(
+          (key) => key !== 'startDate' && key !== 'endDate',
+        )
+      ) {
+        throw new BadRequestException('Invalid get_events arguments');
+      }
+      return this.eventsService.findAll(userId, {
+        ...(typeof values.startDate === 'string'
+          ? { startDate: values.startDate }
+          : {}),
+        ...(typeof values.endDate === 'string'
+          ? { endDate: values.endDate }
+          : {}),
+      });
+    }
+
+    if (name === 'update_event') {
+      if (values.approved !== true) {
+        throw new BadRequestException(
+          'Event update requires explicit user approval',
+        );
+      }
+      const byId = typeof values.id === 'string' && values.id.trim().length > 0;
+      const byReference =
+        typeof values.eventTitle === 'string' &&
+        values.eventTitle.trim().length > 0 &&
+        typeof values.originalStartAt === 'string' &&
+        this.isValidLocalDateTime(values.originalStartAt);
+      if (
+        byId === byReference ||
+        (values.id !== undefined && !byId) ||
+        (values.eventTitle !== undefined &&
+          (typeof values.eventTitle !== 'string' || !byReference)) ||
+        (values.originalStartAt !== undefined &&
+          (typeof values.originalStartAt !== 'string' || !byReference))
+      ) {
+        throw new BadRequestException('Invalid update_event identifier');
+      }
+
+      const allowedKeys = [
+        'id',
+        'eventTitle',
+        'originalStartAt',
+        'title',
+        'description',
+        'startAt',
+        'endAt',
+        'approved',
+      ];
+      if (
+        Object.keys(values).some((key) => !allowedKeys.includes(key)) ||
+        (values.title !== undefined &&
+          (typeof values.title !== 'string' ||
+            values.title.trim().length === 0 ||
+            values.title.length > 200)) ||
+        (values.description !== undefined &&
+          values.description !== null &&
+          (typeof values.description !== 'string' ||
+            values.description.length > 2000)) ||
+        (values.startAt !== undefined &&
+          (typeof values.startAt !== 'string' ||
+            !this.isValidLocalDateTime(values.startAt))) ||
+        (values.endAt !== undefined &&
+          (typeof values.endAt !== 'string' ||
+            !this.isValidLocalDateTime(values.endAt)))
+      ) {
+        throw new BadRequestException('Invalid update_event arguments');
+      }
+
+      const update = {
+        ...(typeof values.title === 'string'
+          ? { title: values.title.trim() }
+          : {}),
+        ...(values.description === null ||
+        typeof values.description === 'string'
+          ? { description: values.description }
+          : {}),
+        ...(typeof values.startAt === 'string'
+          ? { startAt: values.startAt }
+          : {}),
+        ...(typeof values.endAt === 'string' ? { endAt: values.endAt } : {}),
+      };
+      if (Object.keys(update).length === 0) {
+        throw new BadRequestException(
+          'At least one event field must be provided',
+        );
+      }
+      if (byId) {
+        return this.eventsService.update(userId, values.id as string, update);
+      }
+      return this.eventsService.updateByReference(
+        userId,
+        values.eventTitle as string,
+        values.originalStartAt as string,
+        update,
+      );
+    }
+
+    if (name === 'cancel_event') {
+      if (
+        values.approved !== true ||
+        typeof values.id !== 'string' ||
+        values.id.trim().length === 0 ||
+        Object.keys(values).some((key) => key !== 'id' && key !== 'approved')
+      ) {
+        throw new BadRequestException(
+          'Event cancellation requires an id and explicit approval',
+        );
+      }
+      return this.eventsService.cancel(userId, values.id);
+    }
+
+    if (name === 'check_schedule') {
+      if (
+        typeof values.startDate !== 'string' ||
+        !this.isValidCalendarDate(values.startDate) ||
+        typeof values.endDate !== 'string' ||
+        !this.isValidCalendarDate(values.endDate) ||
+        values.endDate < values.startDate ||
+        Object.keys(values).some(
+          (key) => key !== 'startDate' && key !== 'endDate',
+        )
+      ) {
+        throw new BadRequestException('Invalid check_schedule arguments');
+      }
+      return this.eventsService.getSchedule(userId, {
+        startDate: values.startDate,
+        endDate: values.endDate,
+      });
+    }
+
     throw new BadRequestException(`Unknown AI tool: ${name}`);
+  }
+
+  private isValidLocalDateTime(value: string): boolean {
+    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) return false;
+    const [date, time] = value.split('T');
+    const [year, month, day] = date.split('-').map(Number);
+    const [hour, minute] = time.split(':').map(Number);
+    const check = new Date(Date.UTC(year, month - 1, day, hour, minute));
+    return (
+      check.getUTCFullYear() === year &&
+      check.getUTCMonth() === month - 1 &&
+      check.getUTCDate() === day &&
+      hour <= 23 &&
+      minute <= 59
+    );
   }
 
   private isValidCalendarDate(value: string): boolean {

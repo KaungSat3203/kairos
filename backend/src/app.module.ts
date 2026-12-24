@@ -5,6 +5,9 @@ import { AppService } from './app.service.js';
 import { TasksModule } from './tasks/tasks.module.js';
 import { AuthModule } from './auth/auth.module.js';
 import { AiModule } from './ai/ai.module.js';
+import { EventsModule } from './events/events.module.js';
+import { PlannedModule } from './planned/planned.module.js';
+import { DashboardModule } from './dashboard/dashboard.module.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -20,7 +23,10 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     }),
     AuthModule,
     AiModule,
+    EventsModule,
     TasksModule,
+    PlannedModule,
+    DashboardModule,
   ],
   controllers: [AppController],
   providers: [AppService],

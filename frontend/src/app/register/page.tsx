@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { FormEvent, useState } from "react";
 import { apiRequest } from "@/lib/api";
+import { detectBrowserTimezone } from "@/lib/time-zone";
 
 type RegistrationResponse = {
   id: string;
@@ -25,9 +26,15 @@ export default function RegisterPage() {
     setLoading(true);
 
     try {
+      const timeZone = detectBrowserTimezone();
       await apiRequest<RegistrationResponse>("/auth/register", {
         method: "POST",
-        body: JSON.stringify({ name, email, password }),
+        body: JSON.stringify({
+          name,
+          email,
+          password,
+          ...(timeZone ? { timeZone } : {}),
+        }),
       });
       router.push("/login?registered=1");
     } catch (requestError) {

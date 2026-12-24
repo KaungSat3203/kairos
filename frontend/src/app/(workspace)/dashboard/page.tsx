@@ -1,13 +1,29 @@
 "use client";
 
 import Image from "next/image";
-import Link from "next/link";
+import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
-import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { clearAuth, getAccessToken, getStoredUser } from "@/lib/auth";
 import { apiRequest } from "@/lib/api";
 import AiAssistantPanel from "@/components/ai-assistant-panel";
+import DailyDashboard from "@/components/daily-dashboard";
+import {
+  CalendarSkeleton,
+  DashboardOverviewSkeleton,
+  TaskListSkeleton,
+  useDelayedLoading,
+} from "@/components/loading-skeletons";
 import { useWorkspaceLayout } from "@/components/workspace-layout";
+import PlannedView from "@/components/planned-view";
+import { plannedQueryKey } from "@/lib/planned-query";
+import { dashboardOverviewQueryPrefix } from "@/lib/dashboard-query";
+import {
+  addCalendarDays,
+  formatDateInTimezone,
+  getLocalDateInTimezone,
+  normalizeTimeZone,
+} from "@/lib/time-zone";
 
 type Task = {
   id: string;
@@ -29,9 +45,6 @@ type TaskPage = {
     totalPages: number;
   };
 };
-
-const fieldClassName =
-  "mt-2 w-full rounded-lg border border-border bg-background px-3 py-2.5 text-sm text-foreground outline-none transition focus:border-brand-azure focus:ring-2 focus:ring-brand-azure/20";
 
 function SidebarIcon({
   name,
@@ -83,7 +96,9 @@ function SidebarIcon({
         <path d="M12 2.5v2m0 15v2m9.5-9.5h-2m-15 0h-2m16.22-6.72-1.42 1.42M6.7 17.3l-1.42 1.42m13.44 0L17.3 17.3M6.7 6.7 5.28 5.28" />
       </>
     ),
-    moon: <path d="M20.2 15.4A8.5 8.5 0 0 1 8.6 3.8 8.5 8.5 0 1 0 20.2 15.4Z" />,
+    moon: (
+      <path d="M20.2 15.4A8.5 8.5 0 0 1 8.6 3.8 8.5 8.5 0 1 0 20.2 15.4Z" />
+    ),
     refresh: (
       <>
         <path d="M20 7v5h-5M4 17v-5h5" />
@@ -112,31 +127,29 @@ function SidebarIcon({
 }
 
 function dateKey(date: Date) {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
+  const year = date.getUTCFullYear();
+  const month = String(date.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(date.getUTCDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
 }
 
 export default function DashboardPage() {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const {
     user,
     dashboardView: activeView,
     setOpenTasksCount,
   } = useWorkspaceLayout();
   const [tasks, setTasks] = useState<Task[]>([]);
-  const [title, setTitle] = useState("");
-  const [description, setDescription] = useState("");
-  const [priority, setPriority] = useState<Task["priority"]>("medium");
-  const [dueDate, setDueDate] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [submitting, setSubmitting] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
-  const [calendarMonth, setCalendarMonth] = useState<Date | null>(null);
+  const [calendarMonth, setCalendarMonth] = useState<string | null>(null);
   const [selectedCalendarDate, setSelectedCalendarDate] = useState("");
   const assistantTriggerRef = useRef<HTMLButtonElement>(null);
+  const showSessionSkeleton = useDelayedLoading(!user);
+  const showCalendarSkeleton = useDelayedLoading(loading);
 
   const loadTasks = useCallback(async () => {
     setLoading(true);
@@ -144,9 +157,7 @@ export default function DashboardPage() {
     try {
       const page = await apiRequest<TaskPage>("/tasks?page=1&limit=100");
       setTasks(page.data);
-      setOpenTasksCount(
-        page.data.filter((task) => !task.completed).length,
-      );
+      setOpenTasksCount(page.data.filter((task) => !task.completed).length);
     } catch (requestError) {
       if (
         requestError instanceof Error &&
@@ -173,43 +184,14 @@ export default function DashboardPage() {
       return;
     }
     const timeoutId = window.setTimeout(() => {
-      const today = new Date();
-      setCalendarMonth(new Date(today.getFullYear(), today.getMonth(), 1));
-      setSelectedCalendarDate(dateKey(today));
-      void loadTasks();
+      const timeZone = normalizeTimeZone(user?.timeZone ?? storedUser.timeZone);
+      const today = getLocalDateInTimezone(new Date(), timeZone);
+      setCalendarMonth(today.slice(0, 7));
+      setSelectedCalendarDate(today);
+      if (activeView === "calendar") void loadTasks();
     }, 0);
     return () => window.clearTimeout(timeoutId);
-  }, [router, loadTasks]);
-
-  async function createTask(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setSubmitting(true);
-    setError("");
-    try {
-      await apiRequest<Task>("/tasks", {
-        method: "POST",
-        body: JSON.stringify({
-          title,
-          description: description || undefined,
-          priority,
-          dueDate: dueDate || undefined,
-        }),
-      });
-      setTitle("");
-      setDescription("");
-      setPriority("medium");
-      setDueDate("");
-      await loadTasks();
-    } catch (requestError) {
-      setError(
-        requestError instanceof Error
-          ? requestError.message
-          : "Could not create task",
-      );
-    } finally {
-      setSubmitting(false);
-    }
-  }
+  }, [activeView, router, loadTasks, user?.timeZone]);
 
   async function completeTask(task: Task) {
     setError("");
@@ -218,6 +200,14 @@ export default function DashboardPage() {
         method: "PATCH",
         body: JSON.stringify({ completed: !task.completed }),
       });
+      if (user) {
+        void queryClient.invalidateQueries({
+          queryKey: plannedQueryKey(user.id),
+        });
+        void queryClient.invalidateQueries({
+          queryKey: dashboardOverviewQueryPrefix(user.id),
+        });
+      }
       await loadTasks();
     } catch (requestError) {
       setError(
@@ -232,6 +222,14 @@ export default function DashboardPage() {
     setError("");
     try {
       await apiRequest<null>(`/tasks/${task.id}`, { method: "DELETE" });
+      if (user) {
+        void queryClient.invalidateQueries({
+          queryKey: plannedQueryKey(user.id),
+        });
+        void queryClient.invalidateQueries({
+          queryKey: dashboardOverviewQueryPrefix(user.id),
+        });
+      }
       await loadTasks();
     } catch (requestError) {
       setError(
@@ -248,77 +246,81 @@ export default function DashboardPage() {
   }, []);
 
   function changeCalendarMonth(amount: number) {
-    setCalendarMonth(
-      (month) => {
-        const current = month ?? new Date();
-        return new Date(current.getFullYear(), current.getMonth() + amount, 1);
-      },
-    );
-    setSelectedCalendarDate((selected) => {
-      const current = selected
-        ? new Date(`${selected}T00:00:00`)
-        : (calendarMonth ?? new Date());
-      return dateKey(
-        new Date(current.getFullYear(), current.getMonth() + amount, 1),
-      );
-    });
+    const currentMonth =
+      calendarMonth ??
+      getLocalDateInTimezone(
+        new Date(),
+        normalizeTimeZone(user?.timeZone),
+      ).slice(0, 7);
+    const [year, month] = currentMonth.split("-").map(Number);
+    const firstOfNextMonth = new Date(Date.UTC(year, month - 1 + amount, 1));
+    const nextMonth = dateKey(firstOfNextMonth).slice(0, 7);
+    setCalendarMonth(nextMonth);
+    setSelectedCalendarDate(`${nextMonth}-01`);
   }
 
   if (!user) {
     return (
-      <main className="flex min-h-screen items-center justify-center bg-background px-6 text-foreground">
-        <p className="text-sm text-secondary">Checking session...</p>
+      <main className="min-h-screen bg-background px-4 text-foreground sm:px-8">
+        {showSessionSkeleton && (
+          <div className="mx-auto max-w-6xl pb-12 pt-7 sm:pt-9">
+            <DashboardOverviewSkeleton />
+          </div>
+        )}
       </main>
     );
   }
 
-  const openTasks = tasks.filter((task) => !task.completed);
-  const completedTasks = tasks.filter((task) => task.completed);
-  const taskCount = tasks.length;
-  const visibleCalendarMonth = calendarMonth ?? new Date(2000, 0, 1);
-  const visibleSelectedDate =
-    selectedCalendarDate || dateKey(visibleCalendarMonth);
-  const calendarTitle = new Intl.DateTimeFormat("en", {
-    month: "long",
-    year: "numeric",
-  }).format(visibleCalendarMonth);
+  const timeZone = normalizeTimeZone(user.timeZone);
+  const localToday = getLocalDateInTimezone(new Date(), timeZone);
+  const visibleCalendarMonth = calendarMonth ?? localToday.slice(0, 7);
+  const visibleSelectedDate = selectedCalendarDate || localToday;
+  const calendarTitle = formatDateInTimezone(
+    `${visibleCalendarMonth}-01`,
+    timeZone,
+    { month: "long", year: "numeric" },
+  );
+  const [calendarYear, calendarMonthNumber] = visibleCalendarMonth
+    .split("-")
+    .map(Number);
+  const firstOfCalendarMonth = new Date(
+    Date.UTC(calendarYear, calendarMonthNumber - 1, 1),
+  );
+  const weekStartIndex =
+    user.weekStartsOn === "monday"
+      ? 1
+      : user.weekStartsOn === "saturday"
+        ? 6
+        : 0;
+  const firstWeekdayOffset =
+    (firstOfCalendarMonth.getUTCDay() - weekStartIndex + 7) % 7;
   const calendarDays = Array.from({ length: 42 }, (_, index) => {
-    const firstOfMonth = new Date(
-      visibleCalendarMonth.getFullYear(),
-      visibleCalendarMonth.getMonth(),
-      1,
-    );
-    return new Date(
-      firstOfMonth.getFullYear(),
-      firstOfMonth.getMonth(),
-      index - firstOfMonth.getDay() + 1,
+    return addCalendarDays(
+      `${visibleCalendarMonth}-01`,
+      index - firstWeekdayOffset,
     );
   });
+  const weekDayLabels = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  const orderedWeekDayLabels = [
+    ...weekDayLabels.slice(weekStartIndex),
+    ...weekDayLabels.slice(0, weekStartIndex),
+  ];
   const selectedDateTasks = tasks.filter(
     (task) => task.dueDate?.slice(0, 10) === visibleSelectedDate,
   );
   const currentViewTitle = {
     dashboard: "Dashboard",
     calendar: "Calendar",
-    todo: "To do",
+    planned: "Planned",
   }[activeView];
 
-  function renderTaskRows(items: Task[], emptyTitle: string, emptyText: string) {
+  function renderTaskRows(
+    items: Task[],
+    emptyTitle: string,
+    emptyText: string,
+  ) {
     if (loading) {
-      return (
-        <div
-          role="status"
-          className="rounded-xl border border-border bg-surface p-6 text-sm text-secondary"
-        >
-          <span className="inline-flex items-center gap-3">
-            <span
-              aria-hidden="true"
-              className="size-4 animate-spin rounded-full border-2 border-brand-azure/20 border-t-brand-azure motion-reduce:animate-none"
-            />
-            Loading your tasks...
-          </span>
-        </div>
-      );
+      return showCalendarSkeleton ? <TaskListSkeleton /> : null;
     }
 
     if (items.length === 0) {
@@ -376,7 +378,13 @@ export default function DashboardPage() {
                 {task.dueDate && (
                   <p className="mt-3 inline-flex items-center gap-1.5 text-xs text-muted">
                     <SidebarIcon name="calendar" className="size-3.5" />
-                    Due {task.dueDate}
+                    Due{" "}
+                    {formatDateInTimezone(
+                      task.dueDate,
+                      timeZone,
+                      undefined,
+                      user?.dateFormat ?? "month_day_year",
+                    )}
                   </p>
                 )}
               </div>
@@ -417,53 +425,29 @@ export default function DashboardPage() {
   return (
     <div className="min-h-screen bg-background text-foreground">
       <main className="min-w-0">
-        <header className="flex h-14 items-center justify-between border-b border-border bg-surface px-5 sm:px-8">
-          <p className="truncate text-sm font-medium text-secondary">{currentViewTitle}</p>
-          <Link
-            href="/chat"
-            className="rounded-md text-sm font-medium text-brand-blue hover:text-brand-indigo focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-brand-azure dark:text-brand-cyan"
-          >
-            Open AI assistant
-          </Link>
-        </header>
-
         <div className="mx-auto max-w-6xl px-4 pb-12 pt-7 sm:px-8 sm:pt-9">
-          <section className="mb-7">
-            <p className="text-sm font-medium text-brand-blue dark:text-brand-cyan">
-              {activeView === "dashboard"
-                ? "Your personal workspace"
-                : activeView === "calendar"
+          {activeView !== "dashboard" && (
+            <section className="mb-7">
+              <p className="text-sm font-medium text-brand-blue dark:text-brand-cyan">
+                {activeView === "calendar"
                   ? calendarTitle
-                  : "Keep your next steps in view"}
-            </p>
-            <h1 className="mt-1.5 text-[28px] font-semibold tracking-tight sm:text-[32px]">
-              {activeView === "dashboard"
-                ? `Good to see you, ${user.name}.`
-                : currentViewTitle}
-            </h1>
-            {activeView === "dashboard" && (
-              <p className="mt-2 text-sm text-secondary">
-                {loading
-                  ? "Getting your tasks ready..."
-                  : openTasks.length === 0
-                    ? "You’re all caught up. What would you like to focus on?"
-                    : `You have ${openTasks.length} ${
-                        openTasks.length === 1 ? "task" : "tasks"
-                      } in progress.`}
+                  : "Your tasks and scheduled commitments, together."}
               </p>
-            )}
-            {activeView === "todo" && (
-              <p className="mt-2 text-sm text-secondary">
-                {openTasks.length} open{" "}
-                {openTasks.length === 1 ? "task" : "tasks"} to work through.
-              </p>
-            )}
-            {activeView === "calendar" && (
-              <p className="mt-2 text-sm text-secondary">
-                Tasks with due dates, arranged by day.
-              </p>
-            )}
-          </section>
+              <h1 className="mt-1.5 text-[28px] font-semibold tracking-tight sm:text-[32px]">
+                {currentViewTitle}
+              </h1>
+              {activeView === "planned" && (
+                <p className="mt-2 text-sm text-secondary">
+                  Deadlines and reserved time, in chronological order.
+                </p>
+              )}
+              {activeView === "calendar" && (
+                <p className="mt-2 text-sm text-secondary">
+                  Tasks with due dates, arranged by day.
+                </p>
+              )}
+            </section>
+          )}
 
           {error && (
             <p
@@ -474,219 +458,54 @@ export default function DashboardPage() {
             </p>
           )}
 
-          {activeView === "dashboard" && (
-            <div className="grid items-start gap-6 lg:grid-cols-[minmax(280px,0.78fr)_minmax(0,1.5fr)] lg:gap-8">
+          {activeView === "dashboard" && <DailyDashboard user={user} />}
+
+          {activeView === "planned" && <PlannedView user={user} />}
+
+          {activeView === "calendar" &&
+            (loading ? (
+              showCalendarSkeleton ? (
+                <CalendarSkeleton />
+              ) : null
+            ) : (
               <section
-                aria-labelledby="create-task-heading"
-                className="rounded-xl border border-border bg-surface p-5 sm:p-6"
+                aria-label={`Calendar for ${calendarTitle}`}
+                className="overflow-hidden rounded-xl border border-border bg-surface"
               >
-                <div className="mb-5">
-                  <h2
-                    id="create-task-heading"
-                    className="text-lg font-semibold tracking-tight"
-                  >
-                    Add a task
-                  </h2>
-                  <p className="mt-1 text-sm text-secondary">
-                    Make room for what matters next.
-                  </p>
-                </div>
-
-                <form onSubmit={createTask} className="space-y-4">
-                  <label className="block text-sm font-medium">
-                    Title
-                    <input
-                      value={title}
-                      onChange={(event) => setTitle(event.target.value)}
-                      className={fieldClassName}
-                      placeholder="What needs to get done?"
-                      required
-                      maxLength={200}
-                    />
-                  </label>
-                  <label className="block text-sm font-medium">
-                    Description{" "}
-                    <span className="font-normal text-muted">(optional)</span>
-                    <textarea
-                      value={description}
-                      onChange={(event) => setDescription(event.target.value)}
-                      className={`${fieldClassName} min-h-24 resize-y`}
-                      placeholder="Add a few helpful details"
-                      maxLength={2000}
-                    />
-                  </label>
-                  <div className="grid grid-cols-2 gap-3">
-                    <label className="min-w-0 text-sm font-medium">
-                      Priority
-                      <select
-                        value={priority}
-                        onChange={(event) =>
-                          setPriority(event.target.value as Task["priority"])
-                        }
-                        className={fieldClassName}
-                      >
-                        <option value="low">Low</option>
-                        <option value="medium">Medium</option>
-                        <option value="high">High</option>
-                      </select>
-                    </label>
-                    <label className="min-w-0 text-sm font-medium">
-                      Due date{" "}
-                      <span className="font-normal text-muted">(optional)</span>
-                      <input
-                        type="date"
-                        value={dueDate}
-                        onChange={(event) => setDueDate(event.target.value)}
-                        className={fieldClassName}
-                      />
-                    </label>
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={submitting}
-                    className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-brand-azure px-4 py-3 text-sm font-semibold text-white transition hover:bg-brand-blue focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-azure disabled:cursor-not-allowed disabled:opacity-60"
-                  >
-                    {submitting ? (
-                      <>
-                        <span
-                          aria-hidden="true"
-                          className="size-4 animate-spin rounded-full border-2 border-white/40 border-t-white motion-reduce:animate-none"
-                        />
-                        Adding task...
-                      </>
-                    ) : (
-                      <>
-                        <SidebarIcon name="plus" className="size-4" />
-                        Add task
-                      </>
-                    )}
-                  </button>
-                </form>
-              </section>
-
-              <section aria-labelledby="tasks-heading" className="min-w-0">
-                <div className="mb-4 flex items-center justify-between gap-4">
-                  <div>
-                    <h2
-                      id="tasks-heading"
-                      className="text-xl font-semibold tracking-tight"
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3 sm:px-5">
+                  <h2 className="text-base font-semibold">{calendarTitle}</h2>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => changeCalendarMonth(-1)}
+                      aria-label="Previous month"
+                      className="rounded-md p-2 text-secondary hover:bg-background hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-azure"
                     >
-                      Your tasks{" "}
-                      {!loading && (
-                        <span className="text-sm font-medium tabular-nums text-muted">
-                          {taskCount}
-                        </span>
-                      )}
-                    </h2>
-                    <p className="mt-1 text-sm text-secondary">
-                      A clear view of what’s on your plate.
-                    </p>
+                      <SidebarIcon name="previous" className="size-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCalendarMonth(localToday.slice(0, 7));
+                        setSelectedCalendarDate(localToday);
+                      }}
+                      className="rounded-md px-3 py-2 text-xs font-medium text-secondary hover:bg-background hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-azure"
+                    >
+                      Today
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => changeCalendarMonth(1)}
+                      aria-label="Next month"
+                      className="rounded-md p-2 text-secondary hover:bg-background hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-azure"
+                    >
+                      <SidebarIcon name="next" className="size-4" />
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => void loadTasks()}
-                    disabled={loading}
-                    className="inline-flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-secondary transition hover:bg-surface hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-azure disabled:cursor-wait disabled:opacity-60"
-                  >
-                    <SidebarIcon
-                      name="refresh"
-                      className={`size-4 ${loading ? "animate-spin motion-reduce:animate-none" : ""}`}
-                    />
-                    Refresh
-                  </button>
                 </div>
-                {renderTaskRows(
-                  tasks,
-                  "A fresh start",
-                  "Your task list is clear. Add a task when something comes to mind.",
-                )}
-              </section>
-            </div>
-          )}
 
-          {activeView === "todo" && (
-            <section aria-labelledby="todo-list-heading" className="max-w-3xl">
-              <div className="mb-4 flex items-center justify-between gap-4">
-                <h2 id="todo-list-heading" className="text-lg font-semibold">
-                  Open tasks{" "}
-                  {!loading && (
-                    <span className="text-sm font-medium tabular-nums text-muted">
-                      {openTasks.length}
-                    </span>
-                  )}
-                </h2>
-                <button
-                  type="button"
-                  onClick={() => void loadTasks()}
-                  disabled={loading}
-                  className="rounded-lg px-3 py-2 text-sm font-medium text-secondary transition hover:bg-surface hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-azure disabled:opacity-60"
-                >
-                  Refresh
-                </button>
-              </div>
-              {renderTaskRows(
-                openTasks,
-                "Nothing waiting on you",
-                "You’ve completed everything on your list. Add another task from the dashboard when you’re ready.",
-              )}
-              {completedTasks.length > 0 && !loading && (
-                <details className="mt-6">
-                  <summary className="cursor-pointer rounded-lg py-2 text-sm font-medium text-secondary marker:text-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-azure">
-                    Completed tasks ({completedTasks.length})
-                  </summary>
-                  <div className="mt-3">
-                    {renderTaskRows(
-                      completedTasks,
-                      "No completed tasks",
-                      "Completed tasks will appear here.",
-                    )}
-                  </div>
-                </details>
-              )}
-            </section>
-          )}
-
-          {activeView === "calendar" && (
-            <section
-              aria-label={`Calendar for ${calendarTitle}`}
-              className="overflow-hidden rounded-xl border border-border bg-surface"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3 sm:px-5">
-                <h2 className="text-base font-semibold">{calendarTitle}</h2>
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => changeCalendarMonth(-1)}
-                    aria-label="Previous month"
-                    className="rounded-md p-2 text-secondary hover:bg-background hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-azure"
-                  >
-                    <SidebarIcon name="previous" className="size-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const today = new Date();
-                      setCalendarMonth(today);
-                      setSelectedCalendarDate(dateKey(today));
-                    }}
-                    className="rounded-md px-3 py-2 text-xs font-medium text-secondary hover:bg-background hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-azure"
-                  >
-                    Today
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => changeCalendarMonth(1)}
-                    aria-label="Next month"
-                    className="rounded-md p-2 text-secondary hover:bg-background hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-azure"
-                  >
-                    <SidebarIcon name="next" className="size-4" />
-                  </button>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-7 border-b border-border">
-                {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map(
-                  (day) => (
+                <div className="grid grid-cols-7 border-b border-border">
+                  {orderedWeekDayLabels.map((day) => (
                     <div
                       key={day}
                       className="px-1 py-2 text-center text-xs font-medium text-muted sm:py-3"
@@ -694,78 +513,80 @@ export default function DashboardPage() {
                       <span className="sm:hidden">{day.slice(0, 1)}</span>
                       <span className="hidden sm:inline">{day}</span>
                     </div>
-                  ),
-                )}
-              </div>
+                  ))}
+                </div>
 
-              <div className="grid grid-cols-7">
-                {calendarDays.map((day) => {
-                  const key = dateKey(day);
-                  const dayTasks = tasks.filter(
-                    (task) => task.dueDate?.slice(0, 10) === key,
-                  );
-                  const inMonth =
-                    day.getMonth() === visibleCalendarMonth.getMonth();
-                  const selected = key === visibleSelectedDate;
-                  return (
-                    <button
-                      key={key}
-                      type="button"
-                      onClick={() => setSelectedCalendarDate(key)}
-                      aria-pressed={selected}
-                      aria-label={`${day.toLocaleDateString("en", {
-                        month: "long",
-                        day: "numeric",
-                        year: "numeric",
-                      })}${
-                        dayTasks.length
-                          ? `, ${dayTasks.length} ${
-                              dayTasks.length === 1 ? "task" : "tasks"
-                            } due`
-                          : ""
-                      }`}
-                      className={`min-h-16 border-b border-r border-border p-1.5 text-left transition hover:bg-background sm:min-h-24 sm:p-2 ${
-                        selected ? "bg-brand-azure/5" : ""
-                      } ${inMonth ? "" : "text-muted opacity-60"}`}
-                    >
-                      <span
-                        className={`inline-flex size-7 items-center justify-center rounded-full text-xs tabular-nums ${
-                          selected
-                            ? "bg-brand-azure font-semibold text-white"
-                            : "text-foreground"
+                <div className="grid grid-cols-7">
+                  {calendarDays.map((key) => {
+                    const dayTasks = tasks.filter(
+                      (task) => task.dueDate?.slice(0, 10) === key,
+                    );
+                    const inMonth = key.startsWith(`${visibleCalendarMonth}-`);
+                    const selected = key === visibleSelectedDate;
+                    const dayOfMonth = Number(key.slice(8, 10));
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => setSelectedCalendarDate(key)}
+                        aria-pressed={selected}
+                        aria-label={`${formatDateInTimezone(key, timeZone, {
+                          month: "long",
+                          day: "numeric",
+                          year: "numeric",
+                        })}${
+                          dayTasks.length
+                            ? `, ${dayTasks.length} ${
+                                dayTasks.length === 1 ? "task" : "tasks"
+                              } due`
+                            : ""
                         }`}
+                        className={`min-h-16 border-b border-r border-border p-1.5 text-left transition hover:bg-background sm:min-h-24 sm:p-2 ${
+                          selected ? "bg-brand-azure/5" : ""
+                        } ${inMonth ? "" : "text-muted opacity-60"}`}
                       >
-                        {day.getDate()}
-                      </span>
-                      {dayTasks.length > 0 && (
-                        <span className="mt-1 block truncate text-[10px] font-medium text-brand-blue dark:text-brand-cyan sm:text-xs">
-                          <span className="mr-1 inline-block size-1.5 rounded-full bg-brand-azure align-middle" />
-                          <span className="tabular-nums">{dayTasks.length}</span>{" "}
-                          <span className="hidden sm:inline">
-                            {dayTasks.length === 1 ? "task" : "tasks"}
-                          </span>
+                        <span
+                          className={`inline-flex size-7 items-center justify-center rounded-full text-xs tabular-nums ${
+                            selected
+                              ? "bg-brand-azure font-semibold text-white"
+                              : "text-foreground"
+                          }`}
+                        >
+                          {dayOfMonth}
                         </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
+                        {dayTasks.length > 0 && (
+                          <span className="mt-1 block truncate text-[10px] font-medium text-brand-blue dark:text-brand-cyan sm:text-xs">
+                            <span className="mr-1 inline-block size-1.5 rounded-full bg-brand-azure align-middle" />
+                            <span className="tabular-nums">
+                              {dayTasks.length}
+                            </span>{" "}
+                            <span className="hidden sm:inline">
+                              {dayTasks.length === 1 ? "task" : "tasks"}
+                            </span>
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
 
-              <div className="border-t border-border px-4 py-5 sm:px-5">
-                <h3 className="mb-3 text-sm font-semibold">
-                  {new Date(`${visibleSelectedDate}T00:00:00`).toLocaleDateString(
-                    "en",
-                    { weekday: "long", month: "long", day: "numeric" },
+                <div className="border-t border-border px-4 py-5 sm:px-5">
+                  <h3 className="mb-3 text-sm font-semibold">
+                    {formatDateInTimezone(
+                      visibleSelectedDate,
+                      timeZone,
+                      undefined,
+                      user.dateFormat,
+                    )}
+                  </h3>
+                  {renderTaskRows(
+                    selectedDateTasks,
+                    "No tasks due this day",
+                    "Choose another day or add a due date to one of your tasks.",
                   )}
-                </h3>
-                {renderTaskRows(
-                  selectedDateTasks,
-                  "No tasks due this day",
-                  "Choose another day or add a due date to one of your tasks.",
-                )}
-              </div>
-            </section>
-          )}
+                </div>
+              </section>
+            ))}
         </div>
       </main>
 

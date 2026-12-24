@@ -65,6 +65,28 @@ export class TasksRepository {
     };
   }
 
+  async findDueInRange(userId: string, startDate: string, endDate: string) {
+    const tasks = await this.prisma.task.findMany({
+      where: {
+        userId,
+        dueDate: {
+          gte: new Date(`${startDate}T00:00:00.000Z`),
+          lte: new Date(`${endDate}T00:00:00.000Z`),
+        },
+      },
+      orderBy: [{ dueDate: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
+    });
+    return tasks.map(serializeTask);
+  }
+
+  async findAllForPlanned(userId: string) {
+    const tasks = await this.prisma.task.findMany({
+      where: { userId },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    });
+    return tasks.map(serializeTask);
+  }
+
   async findById(userId: string, id: string) {
     const task = await this.prisma.task.findUnique({
       where: { id, userId },

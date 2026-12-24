@@ -25,7 +25,12 @@ export class AiController {
 
   @Post('chat')
   chat(@Body() data: ChatDto, @CurrentUser() user: AccessTokenPayload) {
-    return this.aiService.chat(user.sub, data.message, data.conversationId);
+    return this.aiService.chat(
+      user.sub,
+      data.message,
+      data.conversationId,
+      data.clientMessageId,
+    );
   }
 
   @Post('conversations')

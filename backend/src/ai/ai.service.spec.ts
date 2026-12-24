@@ -3,12 +3,10 @@ import { AiService } from './ai.service.js';
 import { OpenAiProvider } from './openai.provider.js';
 import { ConversationsRepository } from './conversations.repository.js';
 import { Prisma } from '../generated/prisma/client.js';
-import {
-  BadRequestException,
-  NotFoundException,
-} from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { MessagesRepository } from './messages.repository.js';
 import { AiToolRegistry } from './ai-tool.registry.js';
+import { UsersRepository } from '../auth/users.repository.js';
 
 describe('AiService', () => {
   beforeEach(() => {
@@ -31,13 +29,25 @@ describe('AiService', () => {
     };
     const messagesRepository = {
       create: vi.fn().mockResolvedValue({ id: 'message_123' }),
-      findByConversation: vi.fn().mockResolvedValue([
-        { role: 'user', content: 'Organize my tasks' },
-      ]),
+      findByClientMessageId: vi.fn().mockResolvedValue([]),
+      findByConversation: vi
+        .fn()
+        .mockResolvedValue([{ role: 'user', content: 'Organize my tasks' }]),
     };
     const aiToolRegistry = {
       definitions: vi.fn().mockReturnValue([]),
       execute: vi.fn(),
+    };
+    const usersRepository = {
+      findAssistantContext: vi.fn().mockResolvedValue({
+        timeZone: 'UTC',
+        aiName: 'Friday',
+        assistantPersonality: 'friendly',
+        assistantResponseStyle: 'balanced',
+        assistantLanguage: 'English',
+        timeFormat: 'twelve_hour',
+        dateFormat: 'month_day_year',
+      }),
     };
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -49,12 +59,18 @@ describe('AiService', () => {
         },
         { provide: MessagesRepository, useValue: messagesRepository },
         { provide: AiToolRegistry, useValue: aiToolRegistry },
+        { provide: UsersRepository, useValue: usersRepository },
       ],
     }).compile();
     const service = module.get<AiService>(AiService);
 
     await expect(
-      service.chat('user_123', 'Organize my tasks'),
+      service.chat(
+        'user_123',
+        'Organize my tasks',
+        undefined,
+        '4f845c5c-19db-4eaf-bf35-4cc7c09832d7',
+      ),
     ).resolves.toEqual({
       conversationId: 'conversation_123',
       reply: 'Here is my response.',
@@ -64,6 +80,18 @@ describe('AiService', () => {
       [{ role: 'user', content: 'Organize my tasks' }],
       expect.any(Array),
       expect.any(Function),
+      'UTC',
+      'Friday',
+      {
+        personality: 'friendly',
+        responseStyle: 'balanced',
+        language: 'English',
+        timeFormat: 'twelve_hour',
+        dateFormat: 'month_day_year',
+      },
+    );
+    expect(usersRepository.findAssistantContext).toHaveBeenCalledWith(
+      'user_123',
     );
     expect(messagesRepository.findByConversation).toHaveBeenCalledWith(
       'conversation_123',
@@ -74,13 +102,144 @@ describe('AiService', () => {
       'conversation_123',
       'user',
       'Organize my tasks',
+      '4f845c5c-19db-4eaf-bf35-4cc7c09832d7',
     );
     expect(messagesRepository.create).toHaveBeenNthCalledWith(
       2,
       'conversation_123',
       'assistant',
       'Here is my response.',
+      '4f845c5c-19db-4eaf-bf35-4cc7c09832d7',
     );
+  });
+
+  it('returns an existing reply when a completed chat request is retried', async () => {
+    const openAiProvider = { chat: vi.fn() };
+    const conversationsRepository = {
+      create: vi.fn(),
+      findAll: vi.fn(),
+      findById: vi.fn().mockResolvedValue({ id: 'conversation_123' }),
+      delete: vi.fn(),
+      update: vi.fn(),
+    };
+    const messagesRepository = {
+      create: vi.fn(),
+      findByClientMessageId: vi.fn().mockResolvedValue([
+        {
+          conversationId: 'conversation_123',
+          role: 'user',
+          content: 'Organize my tasks',
+        },
+        {
+          conversationId: 'conversation_123',
+          role: 'assistant',
+          content: 'Here is my response.',
+        },
+      ]),
+      findByConversation: vi.fn(),
+    };
+    const module = await Test.createTestingModule({
+      providers: [
+        AiService,
+        { provide: OpenAiProvider, useValue: openAiProvider },
+        {
+          provide: ConversationsRepository,
+          useValue: conversationsRepository,
+        },
+        { provide: MessagesRepository, useValue: messagesRepository },
+        {
+          provide: AiToolRegistry,
+          useValue: { definitions: vi.fn(), execute: vi.fn() },
+        },
+        {
+          provide: UsersRepository,
+          useValue: { findAssistantContext: vi.fn() },
+        },
+      ],
+    }).compile();
+    const service = module.get<AiService>(AiService);
+
+    await expect(
+      service.chat(
+        'user_123',
+        'Organize my tasks',
+        undefined,
+        '4f845c5c-19db-4eaf-bf35-4cc7c09832d7',
+      ),
+    ).resolves.toEqual({
+      conversationId: 'conversation_123',
+      reply: 'Here is my response.',
+    });
+    expect(messagesRepository.create).not.toHaveBeenCalled();
+    expect(openAiProvider.chat).not.toHaveBeenCalled();
+  });
+
+  it('reuses the persisted user message when retrying a failed AI request', async () => {
+    const clientMessageId = '4f845c5c-19db-4eaf-bf35-4cc7c09832d7';
+    const openAiProvider = {
+      chat: vi.fn().mockResolvedValue({ reply: 'Here is my response.' }),
+    };
+    const messagesRepository = {
+      create: vi.fn().mockResolvedValue({ id: 'assistant_message' }),
+      findByClientMessageId: vi.fn().mockResolvedValue([
+        {
+          conversationId: 'conversation_123',
+          role: 'user',
+          content: 'Organize my tasks',
+        },
+      ]),
+      findByConversation: vi
+        .fn()
+        .mockResolvedValue([{ role: 'user', content: 'Organize my tasks' }]),
+    };
+    const module = await Test.createTestingModule({
+      providers: [
+        AiService,
+        { provide: OpenAiProvider, useValue: openAiProvider },
+        {
+          provide: ConversationsRepository,
+          useValue: {
+            create: vi.fn(),
+            findAll: vi.fn(),
+            findById: vi.fn().mockResolvedValue({ id: 'conversation_123' }),
+            delete: vi.fn(),
+            update: vi.fn(),
+          },
+        },
+        { provide: MessagesRepository, useValue: messagesRepository },
+        {
+          provide: AiToolRegistry,
+          useValue: {
+            definitions: vi.fn().mockReturnValue([]),
+            execute: vi.fn(),
+          },
+        },
+        {
+          provide: UsersRepository,
+          useValue: {
+            findAssistantContext: vi
+              .fn()
+              .mockResolvedValue({ timeZone: 'UTC', aiName: 'Friday' }),
+          },
+        },
+      ],
+    }).compile();
+    const service = module.get<AiService>(AiService);
+
+    await expect(
+      service.chat('user_123', 'Organize my tasks', undefined, clientMessageId),
+    ).resolves.toEqual({
+      conversationId: 'conversation_123',
+      reply: 'Here is my response.',
+    });
+    expect(messagesRepository.create).toHaveBeenCalledOnce();
+    expect(messagesRepository.create).toHaveBeenCalledWith(
+      'conversation_123',
+      'assistant',
+      'Here is my response.',
+      clientMessageId,
+    );
+    expect(openAiProvider.chat).toHaveBeenCalledOnce();
   });
 
   it.each([
@@ -131,7 +290,9 @@ describe('AiService', () => {
     },
   ])('passes history for $label', async ({ currentMessage, history }) => {
     const openAiProvider = {
-      chat: vi.fn().mockResolvedValue({ reply: 'Response using prior context.' }),
+      chat: vi
+        .fn()
+        .mockResolvedValue({ reply: 'Response using prior context.' }),
     };
     const conversationsRepository = {
       create: vi.fn(),
@@ -158,6 +319,14 @@ describe('AiService', () => {
         },
         { provide: MessagesRepository, useValue: messagesRepository },
         { provide: AiToolRegistry, useValue: aiToolRegistry },
+        {
+          provide: UsersRepository,
+          useValue: {
+            findAssistantContext: vi
+              .fn()
+              .mockResolvedValue({ timeZone: 'UTC', aiName: 'Friday' }),
+          },
+        },
       ],
     }).compile();
     const service = module.get<AiService>(AiService);
@@ -178,8 +347,13 @@ describe('AiService', () => {
       history,
       expect.any(Array),
       expect.any(Function),
+      'UTC',
+      'Friday',
+      expect.any(Object),
     );
-    expect(history.filter(({ content }) => content === currentMessage)).toHaveLength(1);
+    expect(
+      history.filter(({ content }) => content === currentMessage),
+    ).toHaveLength(1);
   });
 
   it('does not read or send messages from another user conversation', async () => {
@@ -209,6 +383,14 @@ describe('AiService', () => {
           useValue: {
             definitions: vi.fn().mockReturnValue([]),
             execute: vi.fn(),
+          },
+        },
+        {
+          provide: UsersRepository,
+          useValue: {
+            findAssistantContext: vi
+              .fn()
+              .mockResolvedValue({ timeZone: 'UTC', aiName: 'Friday' }),
           },
         },
       ],
@@ -257,6 +439,14 @@ describe('AiService', () => {
           useValue: {
             definitions: vi.fn().mockReturnValue([]),
             execute: vi.fn(),
+          },
+        },
+        {
+          provide: UsersRepository,
+          useValue: {
+            findAssistantContext: vi
+              .fn()
+              .mockResolvedValue({ timeZone: 'UTC', aiName: 'Friday' }),
           },
         },
       ],
@@ -314,6 +504,14 @@ describe('AiService', () => {
             execute: vi.fn(),
           },
         },
+        {
+          provide: UsersRepository,
+          useValue: {
+            findAssistantContext: vi
+              .fn()
+              .mockResolvedValue({ timeZone: 'UTC', aiName: 'Friday' }),
+          },
+        },
       ],
     }).compile();
     const service = module.get<AiService>(AiService);
@@ -361,6 +559,14 @@ describe('AiService', () => {
             execute: vi.fn(),
           },
         },
+        {
+          provide: UsersRepository,
+          useValue: {
+            findAssistantContext: vi
+              .fn()
+              .mockResolvedValue({ timeZone: 'UTC', aiName: 'Friday' }),
+          },
+        },
       ],
     }).compile();
     const service = module.get<AiService>(AiService);
@@ -402,6 +608,14 @@ describe('AiService', () => {
           useValue: {
             definitions: vi.fn().mockReturnValue([]),
             execute: vi.fn(),
+          },
+        },
+        {
+          provide: UsersRepository,
+          useValue: {
+            findAssistantContext: vi
+              .fn()
+              .mockResolvedValue({ timeZone: 'UTC', aiName: 'Friday' }),
           },
         },
       ],

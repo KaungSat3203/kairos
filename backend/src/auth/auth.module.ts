@@ -6,6 +6,7 @@ import { PasswordService } from './password.service.js';
 import { UsersRepository } from './users.repository.js';
 import { JwtService } from './jwt.service.js';
 import { JwtAuthGuard } from './jwt-auth.guard.js';
+import { RefreshSessionsRepository } from './refresh-sessions.repository.js';
 
 @Module({
   imports: [PrismaModule],
@@ -16,7 +17,8 @@ import { JwtAuthGuard } from './jwt-auth.guard.js';
     PasswordService,
     JwtService,
     JwtAuthGuard,
+    RefreshSessionsRepository,
   ],
-  exports: [PasswordService, JwtService, JwtAuthGuard],
+  exports: [PasswordService, JwtService, JwtAuthGuard, UsersRepository],
 })
 export class AuthModule {}

@@ -1,17 +1,40 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
+import type {
+  AssistantLanguage,
+  AssistantPersonality,
+  AssistantResponseStyle,
+  DateFormat,
+  TimeFormat,
+  WeekStart,
+} from './profile-preferences.js';
 
 @Injectable()
 export class UsersRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  async create(data: { email: string; passwordHash: string; name: string }) {
+  async create(data: {
+    email: string;
+    passwordHash: string;
+    name: string;
+    timeZone?: string;
+    timeZoneConfigured?: boolean;
+  }) {
     return this.prisma.user.create({
       data,
       select: {
         id: true,
         email: true,
         name: true,
+        aiName: true,
+        timeZone: true,
+        timeZoneConfigured: true,
+        assistantPersonality: true,
+        assistantResponseStyle: true,
+        assistantLanguage: true,
+        timeFormat: true,
+        dateFormat: true,
+        weekStartsOn: true,
         createdAt: true,
         updatedAt: true,
       },
@@ -26,23 +49,77 @@ export class UsersRepository {
         email: true,
         name: true,
         passwordHash: true,
+        aiName: true,
+        timeZone: true,
+        timeZoneConfigured: true,
+        assistantPersonality: true,
+        assistantResponseStyle: true,
+        assistantLanguage: true,
+        timeFormat: true,
+        dateFormat: true,
+        weekStartsOn: true,
         createdAt: true,
         updatedAt: true,
       },
     });
   }
 
-  async updateName(id: string, name: string) {
+  async updateProfile(
+    id: string,
+    data: {
+      name?: string;
+      timeZone?: string;
+      timeZoneConfigured?: boolean;
+      aiName?: string;
+      assistantPersonality?: AssistantPersonality;
+      assistantResponseStyle?: AssistantResponseStyle;
+      assistantLanguage?: AssistantLanguage;
+      timeFormat?: TimeFormat;
+      dateFormat?: DateFormat;
+      weekStartsOn?: WeekStart;
+    },
+  ) {
     return this.prisma.user.update({
       where: { id },
-      data: { name },
+      data,
       select: {
         id: true,
         email: true,
         name: true,
+        aiName: true,
+        timeZone: true,
+        timeZoneConfigured: true,
+        assistantPersonality: true,
+        assistantResponseStyle: true,
+        assistantLanguage: true,
+        timeFormat: true,
+        dateFormat: true,
+        weekStartsOn: true,
         createdAt: true,
         updatedAt: true,
       },
+    });
+  }
+
+  findAssistantContext(id: string) {
+    return this.prisma.user.findUnique({
+      where: { id },
+      select: {
+        aiName: true,
+        timeZone: true,
+        assistantPersonality: true,
+        assistantResponseStyle: true,
+        assistantLanguage: true,
+        timeFormat: true,
+        dateFormat: true,
+      },
+    });
+  }
+
+  configureTimeZoneIfUnset(id: string, timeZone: string) {
+    return this.prisma.user.updateMany({
+      where: { id, timeZoneConfigured: false },
+      data: { timeZone, timeZoneConfigured: true },
     });
   }
 }

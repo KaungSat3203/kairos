@@ -7,7 +7,7 @@ import {
   useEffect,
   useState,
 } from "react";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { AuthUser, getAccessToken, getStoredUser } from "@/lib/auth";
 import WorkspaceSidebar, {
   type DashboardView,
@@ -17,8 +17,8 @@ import WorkspaceSidebar, {
 type WorkspaceContextValue = {
   user: AuthUser | null;
   setUser: (user: AuthUser | null) => void;
+  sidebarCollapsed: boolean;
   dashboardView: DashboardView;
-  setDashboardView: (view: DashboardView) => void;
   setOpenTasksCount: (count: number) => void;
 };
 
@@ -32,18 +32,20 @@ export function useWorkspaceLayout() {
   return context;
 }
 
-export default function WorkspaceLayout({
-  children,
-}: {
-  children: ReactNode;
-}) {
+export default function WorkspaceLayout({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const viewParam = searchParams.get("view");
   const [user, setUser] = useState<AuthUser | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [dashboardView, setDashboardView] =
-    useState<DashboardView>("dashboard");
   const [openTasksCount, setOpenTasksCount] = useState(0);
+  const dashboardView: DashboardView =
+    viewParam === "planned" || viewParam === "todo"
+      ? "planned"
+      : viewParam === "calendar"
+        ? "calendar"
+        : "dashboard";
 
   useEffect(() => {
     const storedUser = getStoredUser();
@@ -57,33 +59,42 @@ export default function WorkspaceLayout({
   }, [router]);
 
   useEffect(() => {
-    if (pathname !== "/dashboard") return;
-    const requestedView = new URLSearchParams(window.location.search).get("view");
-    const timeoutId = window.setTimeout(() => {
-      if (
-        requestedView === "dashboard" ||
-        requestedView === "calendar" ||
-        requestedView === "todo"
-      ) {
-        setDashboardView(requestedView);
-      } else {
-        setDashboardView("dashboard");
-      }
-    }, 0);
-    return () => window.clearTimeout(timeoutId);
-  }, [pathname]);
+    function handleAuthExpired() {
+      router.replace("/login");
+    }
 
-  const section: WorkspaceSection =
-    pathname === "/chat"
-      ? "chat"
-      : pathname === "/profile"
-        ? "profile"
-        : "dashboard";
-  const isChatPage = pathname === "/chat";
+    window.addEventListener("kairos:auth-expired", handleAuthExpired);
+    return () =>
+      window.removeEventListener("kairos:auth-expired", handleAuthExpired);
+  }, [router]);
+
+  useEffect(() => {
+    if (pathname !== "/dashboard") return;
+    const canonicalView =
+      viewParam === "calendar" || viewParam === "planned"
+        ? viewParam
+        : "overview";
+    if (viewParam !== canonicalView) {
+      router.replace(`/dashboard?view=${canonicalView}`);
+    }
+  }, [pathname, router, viewParam]);
+
+  const isChatPage = pathname === "/chat" || pathname.startsWith("/chat/");
+  const section: WorkspaceSection = isChatPage
+    ? "chat"
+    : pathname === "/profile"
+      ? "profile"
+      : "dashboard";
 
   return (
     <WorkspaceContext.Provider
-      value={{ user, setUser, dashboardView, setDashboardView, setOpenTasksCount }}
+      value={{
+        user,
+        setUser,
+        sidebarCollapsed,
+        dashboardView,
+        setOpenTasksCount,
+      }}
     >
       <div
         className={`bg-background text-foreground ${
@@ -97,7 +108,6 @@ export default function WorkspaceLayout({
             user={user}
             section={section}
             dashboardView={dashboardView}
-            onDashboardViewChange={setDashboardView}
             openTasksCount={openTasksCount}
             collapsed={sidebarCollapsed}
             onToggle={() => setSidebarCollapsed((collapsed) => !collapsed)}
@@ -106,9 +116,7 @@ export default function WorkspaceLayout({
         <div
           className={`min-w-0 flex-1 transition-[margin] duration-150 motion-reduce:transition-none ${
             isChatPage ? "flex min-h-0 flex-col" : ""
-          } ${
-            user ? (sidebarCollapsed ? "md:ml-16" : "md:ml-64") : ""
-          }`}
+          } ${user ? (sidebarCollapsed ? "md:ml-16" : "md:ml-64") : ""}`}
         >
           {children}
         </div>

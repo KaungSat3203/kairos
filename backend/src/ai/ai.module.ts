@@ -8,9 +8,10 @@ import { PrismaModule } from '../prisma/prisma.module.js';
 import { MessagesRepository } from './messages.repository.js';
 import { AiToolRegistry } from './ai-tool.registry.js';
 import { TasksModule } from '../tasks/tasks.module.js';
+import { EventsModule } from '../events/events.module.js';
 
 @Module({
-  imports: [AuthModule, PrismaModule, TasksModule],
+  imports: [AuthModule, PrismaModule, TasksModule, EventsModule],
   controllers: [AiController],
   providers: [
     AiService,

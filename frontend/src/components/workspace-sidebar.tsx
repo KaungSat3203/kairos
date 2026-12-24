@@ -6,12 +6,8 @@ import { useEffect, useState } from "react";
 import { AuthUser } from "@/lib/auth";
 
 export type WorkspaceSection =
-  | "dashboard"
-  | "calendar"
-  | "todo"
-  | "chat"
-  | "profile";
-export type DashboardView = "dashboard" | "calendar" | "todo";
+  "dashboard" | "calendar" | "todo" | "chat" | "profile";
+export type DashboardView = "dashboard" | "calendar" | "planned";
 
 type WorkspaceSidebarProps = {
   user: AuthUser;
@@ -20,7 +16,6 @@ type WorkspaceSidebarProps = {
   collapsed: boolean;
   onToggle: () => void;
   dashboardView?: DashboardView;
-  onDashboardViewChange?: (view: DashboardView) => void;
 };
 
 const navigation: {
@@ -30,7 +25,7 @@ const navigation: {
 }[] = [
   { id: "dashboard", label: "Dashboard", icon: "dashboard" },
   { id: "calendar", label: "Calendar", icon: "calendar" },
-  { id: "todo", label: "To do", icon: "todo" },
+  { id: "planned", label: "Planned", icon: "todo" },
 ];
 
 function NavIcon({
@@ -83,7 +78,9 @@ function NavIcon({
         <path d="M12 2.5v2m0 15v2m9.5-9.5h-2m-15 0h-2m16.22-6.72-1.42 1.42M6.7 17.3l-1.42 1.42m13.44 0L17.3 17.3M6.7 6.7 5.28 5.28" />
       </>
     ),
-    moon: <path d="M20.2 15.4A8.5 8.5 0 0 1 8.6 3.8 8.5 8.5 0 1 0 20.2 15.4Z" />,
+    moon: (
+      <path d="M20.2 15.4A8.5 8.5 0 0 1 8.6 3.8 8.5 8.5 0 1 0 20.2 15.4Z" />
+    ),
   };
 
   return (
@@ -109,7 +106,6 @@ export default function WorkspaceSidebar({
   collapsed,
   onToggle,
   dashboardView = "dashboard",
-  onDashboardViewChange,
 }: WorkspaceSidebarProps) {
   const [themeMode, setThemeMode] = useState<"light" | "dark">("light");
 
@@ -155,9 +151,9 @@ export default function WorkspaceSidebar({
         }`}
       >
         <Link
-          href="/dashboard"
+          href="/dashboard?view=overview"
           className={`flex w-fit items-center gap-2 rounded-md text-lg font-semibold tracking-tight focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-brand-azure ${
-            collapsed ? "md:hidden" : ""
+            collapsed ? "md:hidden" : "md:ml-3"
           }`}
           aria-label="Kairos dashboard"
         >
@@ -171,16 +167,38 @@ export default function WorkspaceSidebar({
           />
           <span>Kairos</span>
         </Link>
-        <button
-          type="button"
-          onClick={onToggle}
-          aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-          aria-expanded={!collapsed}
-          title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-          className="rounded-md p-2 text-secondary transition-colors hover:bg-background hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-azure"
-        >
-          <NavIcon name="sidebar" />
-        </button>
+        {collapsed ? (
+          <button
+            type="button"
+            onClick={onToggle}
+            aria-label="Expand sidebar"
+            aria-expanded={false}
+            title="Expand sidebar"
+            className="group relative hidden size-11 items-center justify-center rounded-md text-secondary transition-colors hover:bg-background hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-azure md:flex"
+          >
+            <Image
+              src="/Kairos.svg"
+              alt=""
+              width={935}
+              height={995}
+              className="size-7 shrink-0 object-contain transition-opacity group-hover:opacity-0 group-focus-visible:opacity-0"
+            />
+            <span className="absolute inset-0 flex items-center justify-center opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
+              <NavIcon name="sidebar" />
+            </span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={onToggle}
+            aria-label="Collapse sidebar"
+            aria-expanded
+            title="Collapse sidebar"
+            className="rounded-md p-2 text-secondary transition-colors hover:bg-background hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-azure"
+          >
+            <NavIcon name="sidebar" />
+          </button>
+        )}
       </div>
 
       <nav
@@ -190,53 +208,24 @@ export default function WorkspaceSidebar({
         }`}
       >
         {navigation.map((item) => {
-          const active =
-            section === "dashboard" && dashboardView === item.id;
+          const active = section === "dashboard" && dashboardView === item.id;
           return (
-            section === "dashboard" && onDashboardViewChange ? (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => onDashboardViewChange(item.id)}
-                aria-current={active ? "page" : undefined}
-                aria-label={collapsed ? item.label : undefined}
-                title={collapsed ? item.label : undefined}
-                className={navClass(active)}
-              >
-                <NavIcon name={item.icon} />
-                <span className={collapsed ? "md:hidden" : ""}>
-                  {item.label}
+            <Link
+              key={item.id}
+              href={`/dashboard?view=${item.id === "dashboard" ? "overview" : item.id}`}
+              aria-current={active ? "page" : undefined}
+              aria-label={collapsed ? item.label : undefined}
+              title={collapsed ? item.label : undefined}
+              className={navClass(active)}
+            >
+              <NavIcon name={item.icon} />
+              <span className={collapsed ? "md:hidden" : ""}>{item.label}</span>
+              {item.id === "planned" && openTasksCount > 0 && !collapsed && (
+                <span className="ml-auto rounded-md px-1.5 py-0.5 text-xs tabular-nums">
+                  {openTasksCount}
                 </span>
-                {item.id === "todo" && openTasksCount > 0 && !collapsed && (
-                  <span
-                    className="ml-auto rounded-md px-1.5 py-0.5 text-xs tabular-nums"
-                  >
-                    {openTasksCount}
-                  </span>
-                )}
-              </button>
-            ) : (
-              <Link
-                key={item.id}
-                href={`/dashboard${item.id === "dashboard" ? "" : `?view=${item.id}`}`}
-                aria-current={active ? "page" : undefined}
-                aria-label={collapsed ? item.label : undefined}
-                title={collapsed ? item.label : undefined}
-                className={navClass(active)}
-              >
-                <NavIcon name={item.icon} />
-                <span className={collapsed ? "md:hidden" : ""}>
-                  {item.label}
-                </span>
-                {item.id === "todo" && openTasksCount > 0 && !collapsed && (
-                  <span
-                    className="ml-auto rounded-md px-1.5 py-0.5 text-xs tabular-nums"
-                  >
-                    {openTasksCount}
-                  </span>
-                )}
-              </Link>
-            )
+              )}
+            </Link>
           );
         })}
 

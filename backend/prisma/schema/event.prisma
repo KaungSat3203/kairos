@@ -1,0 +1,20 @@
+enum EventStatus {
+  scheduled
+  cancelled
+}
+
+model Event {
+  id          String      @id @default(cuid())
+  userId      String
+  title       String
+  description String?
+  startAt     DateTime    @db.Timestamptz(3)
+  endAt       DateTime    @db.Timestamptz(3)
+  status      EventStatus @default(scheduled)
+  createdAt   DateTime    @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime    @updatedAt @db.Timestamptz(3)
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, startAt, endAt])
+  @@index([userId, status, startAt])
+}

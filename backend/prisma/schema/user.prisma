@@ -1,10 +1,51 @@
+enum AssistantPersonality {
+  friendly
+  professional
+  calm
+  direct
+}
+
+enum AssistantResponseStyle {
+  concise
+  balanced
+  detailed
+}
+
+enum AssistantTimeFormat {
+  twelve_hour
+  twenty_four_hour
+}
+
+enum AssistantDateFormat {
+  month_day_year
+  day_month_year
+  year_month_day
+}
+
+enum AssistantWeekStart {
+  sunday
+  monday
+  saturday
+}
+
 model User {
-  id            String         @id @default(cuid())
-  email         String         @unique
-  passwordHash  String
-  name          String
-  createdAt     DateTime       @default(now())
-  updatedAt     DateTime       @updatedAt
-  tasks         Task[]
-  conversations Conversation[]
+  id                     String                 @id @default(cuid())
+  email                  String                 @unique
+  passwordHash           String
+  name                   String
+  aiName                 String                 @default("Kairos")
+  timeZone               String                 @default("UTC")
+  timeZoneConfigured     Boolean                @default(false)
+  assistantPersonality   AssistantPersonality   @default(friendly)
+  assistantResponseStyle AssistantResponseStyle @default(balanced)
+  assistantLanguage      String                 @default("English")
+  timeFormat             AssistantTimeFormat    @default(twelve_hour)
+  dateFormat             AssistantDateFormat    @default(month_day_year)
+  weekStartsOn           AssistantWeekStart     @default(sunday)
+  createdAt              DateTime               @default(now())
+  updatedAt              DateTime               @updatedAt
+  tasks                  Task[]
+  conversations          Conversation[]
+  refreshSessions        RefreshSession[]
+  events                 Event[]
 }
