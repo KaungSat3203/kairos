@@ -20,7 +20,7 @@ describe('OpenAiProvider', () => {
     const provider = new OpenAiProvider();
 
     await expect(
-      provider.chat('user_123', 'Organize my tasks'),
+      provider.chat('user_123', [{ role: 'user', content: 'Organize my tasks' }]),
     ).rejects.toBeInstanceOf(NotImplementedException);
   });
 
@@ -37,7 +37,7 @@ describe('OpenAiProvider', () => {
     });
 
     await expect(
-      provider.chat('user_123', 'Organize my tasks'),
+      provider.chat('user_123', [{ role: 'user', content: 'Organize my tasks' }]),
     ).rejects.toBeInstanceOf(BadGatewayException);
   });
 
@@ -63,7 +63,7 @@ describe('OpenAiProvider', () => {
       .mockImplementation(() => undefined);
 
     await expect(
-      provider.chat('user_123', 'Organize my tasks'),
+      provider.chat('user_123', [{ role: 'user', content: 'Organize my tasks' }]),
     ).rejects.toBeInstanceOf(BadGatewayException);
 
     expect(logError).toHaveBeenCalledWith('AI provider request failed', {
@@ -93,9 +93,48 @@ describe('OpenAiProvider', () => {
       },
     });
 
-    await expect(provider.chat('user_123', 'Hello')).resolves.toEqual({
-      reply: 'Hello',
+    await expect(
+      provider.chat('user_123', [{ role: 'user', content: 'Hello' }]),
+    ).resolves.toEqual({ reply: 'Hello' });
+  });
+
+  it('uses natural Burmese translation guidance and prior supplied text', async () => {
+    process.env.AI_PROVIDER = 'groq';
+    process.env.GROQ_API_KEY = 'test-key';
+    const provider = new OpenAiProvider();
+    const create = vi.fn().mockResolvedValue({
+      output: [],
+      output_text: 'မနက်ဖြန် ပြန်ပြောပါမယ်။',
     });
+    Object.defineProperty(provider, 'client', {
+      configurable: true,
+      value: { responses: { create } },
+    });
+
+    await expect(
+      provider.chat('user_123', [
+        { role: 'user', content: 'I’ll get back to you tomorrow.' },
+        { role: 'assistant', content: 'What language should I use?' },
+        { role: 'user', content: 'Translate that into natural Burmese.' },
+      ]),
+    ).resolves.toEqual({ reply: 'မနက်ဖြန် ပြန်ပြောပါမယ်။' });
+
+    expect(create.mock.calls[0][0]).toMatchObject({
+      input: [
+        { role: 'user', content: 'I’ll get back to you tomorrow.' },
+        { role: 'assistant', content: 'What language should I use?' },
+        { role: 'user', content: 'Translate that into natural Burmese.' },
+      ],
+      instructions: expect.stringContaining(
+        'idiomatic, natural Burmese phrasing',
+      ),
+    });
+    expect(create.mock.calls[0][0].instructions).toContain(
+      'Preserve the source meaning, names, numbers, dates, formatting, and tone.',
+    );
+    expect(create.mock.calls[0][0].instructions).toContain(
+      'natural, formal, or literal',
+    );
   });
 
   it('replays tool-call history for Groq stateless responses', async () => {
@@ -129,7 +168,11 @@ describe('OpenAiProvider', () => {
     await expect(
       provider.chat(
         'user_123',
-        'Show my tasks',
+        [
+          { role: 'user', content: 'I need help with my schedule.' },
+          { role: 'assistant', content: 'I can check your tasks.' },
+          { role: 'user', content: 'Show my tasks' },
+        ],
         [
           {
             name: 'get_tasks',
@@ -149,6 +192,8 @@ describe('OpenAiProvider', () => {
     expect(secondRequest).toMatchObject({
       model: 'openai/gpt-oss-20b',
       input: [
+        { role: 'user', content: 'I need help with my schedule.' },
+        { role: 'assistant', content: 'I can check your tasks.' },
         { role: 'user', content: 'Show my tasks' },
         {
           type: 'function_call',
@@ -196,7 +241,7 @@ describe('OpenAiProvider', () => {
     await expect(
       provider.chat(
         'user_123',
-        'Show my tasks',
+        [{ role: 'user', content: 'Show my tasks' }],
         [
           {
             name: 'get_tasks',
@@ -239,7 +284,7 @@ describe('OpenAiProvider', () => {
     await expect(
       provider.chat(
         'user_123',
-        'Keep listing tasks',
+        [{ role: 'user', content: 'Keep listing tasks' }],
         [
           {
             name: 'get_tasks',

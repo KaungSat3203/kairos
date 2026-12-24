@@ -11,6 +11,10 @@ import { MessagesRepository } from './messages.repository.js';
 import { AiToolRegistry } from './ai-tool.registry.js';
 
 describe('AiService', () => {
+  beforeEach(() => {
+    delete process.env.AI_CONVERSATION_HISTORY_LIMIT;
+  });
+
   it('delegates chat requests to the configured provider', async () => {
     const openAiProvider = {
       chat: vi.fn().mockResolvedValue({ reply: 'Here is my response.' }),
@@ -27,7 +31,9 @@ describe('AiService', () => {
     };
     const messagesRepository = {
       create: vi.fn().mockResolvedValue({ id: 'message_123' }),
-      findByConversation: vi.fn(),
+      findByConversation: vi.fn().mockResolvedValue([
+        { role: 'user', content: 'Organize my tasks' },
+      ]),
     };
     const aiToolRegistry = {
       definitions: vi.fn().mockReturnValue([]),
@@ -55,9 +61,13 @@ describe('AiService', () => {
     });
     expect(openAiProvider.chat).toHaveBeenCalledWith(
       'user_123',
-      'Organize my tasks',
+      [{ role: 'user', content: 'Organize my tasks' }],
       expect.any(Array),
       expect.any(Function),
+    );
+    expect(messagesRepository.findByConversation).toHaveBeenCalledWith(
+      'conversation_123',
+      12,
     );
     expect(messagesRepository.create).toHaveBeenNthCalledWith(
       1,
@@ -71,6 +81,150 @@ describe('AiService', () => {
       'assistant',
       'Here is my response.',
     );
+  });
+
+  it.each([
+    {
+      label: 'a follow-up referring to an earlier message',
+      currentMessage: 'Can you make that shorter?',
+      history: [
+        { role: 'user' as const, content: 'Write a note about the meeting.' },
+        { role: 'assistant' as const, content: 'The meeting went well.' },
+        { role: 'user' as const, content: 'Can you make that shorter?' },
+      ],
+    },
+    {
+      label: 'translation of text supplied earlier',
+      currentMessage: 'Translate the previous paragraph into Burmese.',
+      history: [
+        {
+          role: 'user' as const,
+          content: 'The team will meet again next week to review the plan.',
+        },
+        {
+          role: 'assistant' as const,
+          content: 'Understood. I can help with that paragraph.',
+        },
+        {
+          role: 'user' as const,
+          content: 'Translate the previous paragraph into Burmese.',
+        },
+      ],
+    },
+    {
+      label: 'a summary request about an earlier conversation',
+      currentMessage: 'Summarize what we decided.',
+      history: [
+        {
+          role: 'user' as const,
+          content: 'We will launch on Friday and notify the team on Thursday.',
+        },
+        {
+          role: 'assistant' as const,
+          content: 'I have noted the launch and notification dates.',
+        },
+        {
+          role: 'user' as const,
+          content: 'Summarize what we decided.',
+        },
+      ],
+    },
+  ])('passes history for $label', async ({ currentMessage, history }) => {
+    const openAiProvider = {
+      chat: vi.fn().mockResolvedValue({ reply: 'Response using prior context.' }),
+    };
+    const conversationsRepository = {
+      create: vi.fn(),
+      findAll: vi.fn(),
+      findById: vi.fn().mockResolvedValue({ id: 'conversation_123' }),
+      delete: vi.fn(),
+      update: vi.fn(),
+    };
+    const messagesRepository = {
+      create: vi.fn().mockResolvedValue({ id: 'new_message' }),
+      findByConversation: vi.fn().mockResolvedValue(history),
+    };
+    const aiToolRegistry = {
+      definitions: vi.fn().mockReturnValue([]),
+      execute: vi.fn(),
+    };
+    const module = await Test.createTestingModule({
+      providers: [
+        AiService,
+        { provide: OpenAiProvider, useValue: openAiProvider },
+        {
+          provide: ConversationsRepository,
+          useValue: conversationsRepository,
+        },
+        { provide: MessagesRepository, useValue: messagesRepository },
+        { provide: AiToolRegistry, useValue: aiToolRegistry },
+      ],
+    }).compile();
+    const service = module.get<AiService>(AiService);
+
+    await service.chat('user_123', currentMessage, 'conversation_123');
+
+    expect(conversationsRepository.findById).toHaveBeenCalledWith(
+      'user_123',
+      'conversation_123',
+    );
+    expect(messagesRepository.create).toHaveBeenCalledWith(
+      'conversation_123',
+      'user',
+      currentMessage,
+    );
+    expect(openAiProvider.chat).toHaveBeenCalledWith(
+      'user_123',
+      history,
+      expect.any(Array),
+      expect.any(Function),
+    );
+    expect(history.filter(({ content }) => content === currentMessage)).toHaveLength(1);
+  });
+
+  it('does not read or send messages from another user conversation', async () => {
+    const openAiProvider = { chat: vi.fn() };
+    const conversationsRepository = {
+      create: vi.fn(),
+      findAll: vi.fn(),
+      findById: vi.fn().mockResolvedValue(null),
+      delete: vi.fn(),
+      update: vi.fn(),
+    };
+    const messagesRepository = {
+      create: vi.fn(),
+      findByConversation: vi.fn(),
+    };
+    const module = await Test.createTestingModule({
+      providers: [
+        AiService,
+        { provide: OpenAiProvider, useValue: openAiProvider },
+        {
+          provide: ConversationsRepository,
+          useValue: conversationsRepository,
+        },
+        { provide: MessagesRepository, useValue: messagesRepository },
+        {
+          provide: AiToolRegistry,
+          useValue: {
+            definitions: vi.fn().mockReturnValue([]),
+            execute: vi.fn(),
+          },
+        },
+      ],
+    }).compile();
+    const service = module.get<AiService>(AiService);
+
+    await expect(
+      service.chat('user_123', 'Use my prior text', 'private_conversation'),
+    ).rejects.toThrow(NotFoundException);
+    expect(conversationsRepository.findById).toHaveBeenCalledWith(
+      'user_123',
+      'private_conversation',
+    );
+    expect(messagesRepository.create).not.toHaveBeenCalled();
+    expect(messagesRepository.findByConversation).not.toHaveBeenCalled();
+    expect(openAiProvider.chat).not.toHaveBeenCalled();
   });
 
   it('creates and lists owner-scoped conversations', async () => {

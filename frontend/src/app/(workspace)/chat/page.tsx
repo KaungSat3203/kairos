@@ -45,6 +45,23 @@ export default function ChatPage() {
   const [renameTitle, setRenameTitle] = useState("");
   const [pendingDelete, setPendingDelete] = useState<Conversation | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const messagesRef = useRef<HTMLDivElement>(null);
+  const messageInputRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    const pane = messagesRef.current;
+    if (pane) pane.scrollTop = pane.scrollHeight;
+  }, [activeConversation?.id, activeConversation?.messages?.length]);
+
+  useEffect(() => {
+    const input = messageInputRef.current;
+    if (!input) return;
+
+    input.style.height = "auto";
+    const maxHeight = 192;
+    input.style.height = `${Math.min(input.scrollHeight, maxHeight)}px`;
+    input.style.overflowY = input.scrollHeight > maxHeight ? "auto" : "hidden";
+  }, [message]);
 
   useEffect(() => {
     if (!openMenuId) return;
@@ -271,8 +288,8 @@ export default function ChatPage() {
   }
 
   return (
-    <div className="mx-auto flex min-h-screen max-w-6xl gap-6 px-4 py-6 sm:px-6 sm:py-8">
-      <aside className="w-64 shrink-0">
+    <div className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col gap-3 overflow-hidden px-4 py-4 sm:px-6 sm:py-6 md:flex-row md:gap-6 md:py-8">
+      <aside className="flex max-h-44 min-h-0 w-full shrink-0 flex-col md:h-full md:max-h-none md:w-64">
         <div className="flex items-center justify-between">
           <h1 className="text-sm font-semibold">Conversations</h1>
         </div>
@@ -291,7 +308,7 @@ export default function ChatPage() {
         ) : conversations.length === 0 ? (
           <p className="mt-5 text-sm text-zinc-500">No conversations yet.</p>
         ) : (
-          <div className="mt-5 space-y-2">
+          <div className="mt-5 min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain">
             {conversations.map((conversation) => (
               <div
                 key={conversation.id}
@@ -432,15 +449,18 @@ export default function ChatPage() {
         )}
       </aside>
 
-      <section className="flex min-h-[calc(100vh-5rem)] flex-1 flex-col rounded-2xl border border-zinc-200 dark:border-zinc-800">
-        <header className="border-b border-zinc-200 px-5 py-4 dark:border-zinc-800">
+      <section className="flex min-h-0 min-w-0 flex-1 flex-col rounded-2xl border border-border bg-surface">
+        <header className="shrink-0 border-b border-border px-5 py-4">
           <h1 className="font-semibold">
             {activeConversation?.title ?? "AI Assistant"}
           </h1>
-          <p className="mt-1 text-xs text-zinc-500">{user.name}</p>
+          <p className="mt-1 text-xs text-secondary">{user.name}</p>
         </header>
 
-        <div className="flex-1 space-y-3 overflow-y-auto p-5">
+        <div
+          ref={messagesRef}
+          className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain p-5"
+        >
           {error && (
             <p
               role="alert"
@@ -472,13 +492,16 @@ export default function ChatPage() {
 
         <form
           onSubmit={sendMessage}
-          className="border-t border-zinc-200 p-4 dark:border-zinc-800"
+          className="shrink-0 border-t border-border p-4"
         >
-          <div className="flex gap-3">
-            <input
+          <div className="flex items-end gap-3">
+            <textarea
+              ref={messageInputRef}
+              aria-label="Message Kairos"
               value={message}
               onChange={(event) => setMessage(event.target.value)}
-              className="flex-1 rounded-lg border border-zinc-300 px-3 py-2.5 outline-none"
+              rows={1}
+              className="max-h-48 min-h-11 min-w-0 flex-1 resize-none overflow-y-hidden rounded-lg border border-border bg-background px-3 py-2.5 text-sm text-foreground outline-none placeholder:text-muted focus:border-brand-azure focus:ring-2 focus:ring-brand-azure/20"
               placeholder="Ask Kairos..."
               required
               maxLength={4000}
@@ -487,7 +510,7 @@ export default function ChatPage() {
             <button
               type="submit"
               disabled={sending}
-              className="rounded-lg bg-zinc-950 px-5 py-2.5 text-sm font-medium text-white disabled:opacity-60 dark:bg-white dark:text-zinc-950"
+              className="shrink-0 rounded-lg bg-brand-azure px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-brand-blue disabled:opacity-60"
             >
               {sending ? "Sending..." : "Send"}
             </button>

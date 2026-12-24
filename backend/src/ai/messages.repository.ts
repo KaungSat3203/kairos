@@ -19,10 +19,12 @@ export class MessagesRepository {
     });
   }
 
-  findByConversation(conversationId: string) {
-    return this.prisma.message.findMany({
+  async findByConversation(conversationId: string, limit: number) {
+    const messages = await this.prisma.message.findMany({
       where: { conversationId },
-      orderBy: { createdAt: 'asc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: limit,
     });
+    return messages.reverse();
   }
 }

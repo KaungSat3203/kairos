@@ -8,10 +8,23 @@ import OpenAI, { APIError } from 'openai';
 import type { ResponseInputItem } from 'openai/resources/responses/responses.js';
 import type { AiToolDefinition } from './ai-tool.registry.js';
 
+export type AiConversationMessage = {
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+};
+
 export type AiToolCallExecutor = (
   name: string,
   argumentsJson: string,
 ) => Promise<unknown>;
+
+const KAIROS_INSTRUCTIONS = `You are Kairos, a concise personal productivity assistant. Treat supplied messages as one continuous conversation and use relevant earlier details to answer follow-up questions. Do not ask the user to repeat information already present in the conversation.
+
+Recognize the user's intent from context: translation, summarization, follow-up questions, task management, research, or general conversation. Answer the request directly. Use task tools only for clear task-management requests and only for the authenticated user's data. Never claim to have performed an action unless its tool result confirms it.
+
+For translation, translate rather than summarize. Preserve the source meaning, names, numbers, dates, formatting, and tone. Follow an explicitly requested style: natural, formal, or literal; if no style is requested, prefer a fluent natural translation. Resolve references such as "translate the previous paragraph" using the supplied conversation. For English-to-Burmese translation, use idiomatic, natural Burmese phrasing rather than word-for-word English structure while preserving meaning and details. Ask briefly for the target language only when it cannot be inferred from the request or conversation.
+
+For summaries, summarize the requested earlier text or conversation, keeping the important points and not inventing details. For research questions, distinguish known information from uncertainty.`;
 
 @Injectable()
 export class OpenAiProvider {
@@ -43,7 +56,7 @@ export class OpenAiProvider {
 
   async chat(
     userId: string,
-    message: string,
+    messages: AiConversationMessage[],
     tools: AiToolDefinition[] = [],
     executeTool?: AiToolCallExecutor,
   ): Promise<{ reply: string }> {
@@ -59,15 +72,15 @@ export class OpenAiProvider {
         parameters: tool.parameters,
         strict: false,
       }));
-      const statelessInput: ResponseInputItem[] = [
-        { role: 'user', content: message },
-      ];
+      const conversationInput: ResponseInputItem[] = messages.map(
+        ({ role, content }) => ({ role, content }),
+      );
+      const statelessInput = [...conversationInput];
       let response = await this.client.responses.create(
         {
           model: this.model,
-          instructions:
-            'You are Kairos, a concise personal task assistant. Be helpful and do not claim to access tasks or perform actions unless a tool result is provided.',
-          input: message,
+          instructions: KAIROS_INSTRUCTIONS,
+          input: conversationInput,
           ...(this.isStateless ? {} : { metadata: { userId } }),
           tools: providerTools,
         },
@@ -125,8 +138,7 @@ export class OpenAiProvider {
         response = await this.client.responses.create(
           {
             model: this.model,
-            instructions:
-              'You are Kairos. Use tool results only for the authenticated user and answer concisely.',
+            instructions: KAIROS_INSTRUCTIONS,
             ...(this.isStateless
               ? {}
               : { previous_response_id: response.id }),

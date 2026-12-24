@@ -10,14 +10,26 @@ import { MessagesRepository } from './messages.repository.js';
 import { AiToolRegistry } from './ai-tool.registry.js';
 import { UpdateConversationDto } from './dto/update-conversation.dto.js';
 
+const DEFAULT_HISTORY_LIMIT = 12;
+
 @Injectable()
 export class AiService {
+  private readonly historyLimit: number;
+
   constructor(
     private readonly openAiProvider: OpenAiProvider,
     private readonly conversationsRepository: ConversationsRepository,
     private readonly messagesRepository: MessagesRepository,
     private readonly aiToolRegistry: AiToolRegistry,
-  ) {}
+  ) {
+    const configuredLimit = Number(
+      process.env.AI_CONVERSATION_HISTORY_LIMIT ?? DEFAULT_HISTORY_LIMIT,
+    );
+    if (!Number.isSafeInteger(configuredLimit) || configuredLimit < 1) {
+      throw new Error('AI_CONVERSATION_HISTORY_LIMIT must be a positive integer');
+    }
+    this.historyLimit = configuredLimit;
+  }
 
   async chat(userId: string, message: string, conversationId?: string) {
     let conversation;
@@ -36,9 +48,13 @@ export class AiService {
     }
 
     await this.messagesRepository.create(conversation.id, 'user', message);
+    const history = await this.messagesRepository.findByConversation(
+      conversation.id,
+      this.historyLimit,
+    );
     const response = await this.openAiProvider.chat(
       userId,
-      message,
+      history.map(({ role, content }) => ({ role, content })),
       this.aiToolRegistry.definitions(),
       (name, argumentsJson) =>
         this.aiToolRegistry.execute(name, argumentsJson, userId),

@@ -79,12 +79,19 @@ export default function WorkspaceLayout({
       : pathname === "/profile"
         ? "profile"
         : "dashboard";
+  const isChatPage = pathname === "/chat";
 
   return (
     <WorkspaceContext.Provider
       value={{ user, setUser, dashboardView, setDashboardView, setOpenTasksCount }}
     >
-      <div className="min-h-screen bg-background text-foreground md:flex">
+      <div
+        className={`bg-background text-foreground ${
+          isChatPage
+            ? "flex h-dvh flex-col overflow-hidden md:flex-row"
+            : "min-h-screen md:flex"
+        }`}
+      >
         {user && (
           <WorkspaceSidebar
             user={user}
@@ -98,6 +105,8 @@ export default function WorkspaceLayout({
         )}
         <div
           className={`min-w-0 flex-1 transition-[margin] duration-150 motion-reduce:transition-none ${
+            isChatPage ? "flex min-h-0 flex-col" : ""
+          } ${
             user ? (sidebarCollapsed ? "md:ml-16" : "md:ml-64") : ""
           }`}
         >
