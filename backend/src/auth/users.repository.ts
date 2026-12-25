@@ -116,6 +116,14 @@ export class UsersRepository {
     });
   }
 
+  async findTimeZone(id: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id },
+      select: { timeZone: true },
+    });
+    return user?.timeZone ?? null;
+  }
+
   configureTimeZoneIfUnset(id: string, timeZone: string) {
     return this.prisma.user.updateMany({
       where: { id, timeZoneConfigured: false },

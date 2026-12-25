@@ -36,7 +36,9 @@ export class DashboardService {
     const events = planned.items.filter(
       (item): item is PlannedEventItem => item.type === 'event',
     );
-    const dueToday = tasks.filter((task) => task.dueDate === today);
+    const dueToday = tasks.filter(
+      (task) => task.dueDate === today && !task.isOverdue,
+    );
     const completedTasksDueToday = dueToday.filter(
       (task) => task.completed,
     ).length;
@@ -79,6 +81,11 @@ export class DashboardService {
           if (right.dueDate === null) return -1;
           return left.dueDate.localeCompare(right.dueDate);
         }
+        if (left.dueTime !== right.dueTime) {
+          if (left.dueTime === null) return 1;
+          if (right.dueTime === null) return -1;
+          return left.dueTime.localeCompare(right.dueTime);
+        }
         return (
           this.priorityRank(right.priority) -
             this.priorityRank(left.priority) || left.id.localeCompare(right.id)
@@ -93,7 +100,7 @@ export class DashboardService {
       planned.timeZone,
     );
     const overdueCount = incompleteTasks.filter(
-      (task) => task.dueDate !== null && task.dueDate < today,
+      (task) => task.isOverdue,
     ).length;
     const dailyInsight = this.createDailyInsight({
       today,
@@ -128,7 +135,7 @@ export class DashboardService {
   }
 
   private priorityCategory(task: PlannedTaskItem, today: string) {
-    if (task.dueDate !== null && task.dueDate < today) return 0;
+    if (task.isOverdue) return 0;
     if (task.priority === 'high') return 1;
     if (task.dueDate === today) return 2;
     if (task.dueDate !== null) return 3;
@@ -148,16 +155,17 @@ export class DashboardService {
   ): UpcomingItem[] {
     const datedTasks = tasks.filter(
       (task): task is PlannedTaskItem & { dueDate: string } =>
-        task.dueDate !== null && task.dueDate >= today,
+        task.dueDate !== null && task.dueDate >= today && !task.isOverdue,
     );
     const candidates = [
       ...datedTasks.map((task) => ({
         item: { ...task, date: task.dueDate },
-        sortAt:
-          dateAtLocalMidnight(
-            nextCalendarDate(task.dueDate),
-            timeZone,
-          ).getTime() - 1,
+        sortAt: task.sortAt
+          ? new Date(task.sortAt).getTime()
+          : dateAtLocalMidnight(
+              nextCalendarDate(task.dueDate),
+              timeZone,
+            ).getTime() - 1,
       })),
       ...events
         .filter((event) => new Date(event.startAt).getTime() >= now.getTime())

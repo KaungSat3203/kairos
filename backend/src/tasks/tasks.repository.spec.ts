@@ -46,6 +46,7 @@ describe('TasksRepository', () => {
       completed: false,
       priority: 'high',
       dueDate: new Date('2026-12-31T00:00:00.000Z'),
+      dueTime: null,
       createdAt: new Date('2026-01-01T00:00:00.000Z'),
       updatedAt: new Date('2026-01-01T00:00:00.000Z'),
     });
@@ -55,6 +56,7 @@ describe('TasksRepository', () => {
         title: 'Read a book',
         priority: 'high',
         dueDate: '2026-12-31',
+        dueTime: undefined,
       }),
     ).resolves.toMatchObject({ dueDate: '2026-12-31' });
 
@@ -65,8 +67,42 @@ describe('TasksRepository', () => {
         description: undefined,
         priority: 'high',
         dueDate: new Date('2026-12-31T00:00:00.000Z'),
+        dueTime: undefined,
       },
     });
+  });
+
+  it('stores and serializes due times without shifting the wall-clock value', async () => {
+    prisma.task.create.mockResolvedValue({
+      id: 'task_123',
+      title: 'Send report',
+      description: null,
+      completed: false,
+      priority: 'medium',
+      dueDate: new Date('2026-12-31T00:00:00.000Z'),
+      dueTime: new Date('1970-01-01T17:05:00.000Z'),
+      createdAt: new Date('2026-01-01T00:00:00.000Z'),
+      updatedAt: new Date('2026-01-01T00:00:00.000Z'),
+    });
+
+    await expect(
+      repository.create(userId, {
+        title: 'Send report',
+        dueDate: '2026-12-31',
+        dueTime: '17:05',
+      }),
+    ).resolves.toMatchObject({
+      dueDate: '2026-12-31',
+      dueTime: '17:05',
+    });
+    expect(prisma.task.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          dueDate: new Date('2026-12-31T00:00:00.000Z'),
+          dueTime: new Date('1970-01-01T17:05:00.000Z'),
+        }),
+      }),
+    );
   });
 
   it('paginates and counts tasks using the same completion filter', async () => {
@@ -78,6 +114,7 @@ describe('TasksRepository', () => {
         completed: false,
         priority: 'medium',
         dueDate: new Date('2026-12-31T00:00:00.000Z'),
+        dueTime: null,
         createdAt: new Date('2026-01-01T00:00:00.000Z'),
         updatedAt: new Date('2026-01-01T00:00:00.000Z'),
       },
@@ -124,6 +161,7 @@ describe('TasksRepository', () => {
         completed: false,
         priority: 'medium',
         dueDate: null,
+        dueTime: null,
         createdAt: new Date('2026-01-01T00:00:00.000Z'),
         updatedAt: new Date('2026-01-01T00:00:00.000Z'),
       },
@@ -137,6 +175,94 @@ describe('TasksRepository', () => {
     });
   });
 
+  it('retrieves only incomplete owner tasks for Active Plans', async () => {
+    prisma.task.findMany.mockResolvedValue([]);
+
+    await repository.findActiveForPlanned(userId);
+
+    expect(prisma.task.findMany).toHaveBeenCalledWith({
+      where: { userId, completed: false },
+      orderBy: [
+        { dueDate: { sort: 'asc', nulls: 'last' } },
+        { createdAt: 'asc' },
+        { id: 'asc' },
+      ],
+    });
+  });
+
+  it('paginates completed tasks by completion timestamp and owner', async () => {
+    prisma.task.findMany.mockResolvedValue([]);
+    prisma.task.count.mockResolvedValue(13);
+
+    await expect(
+      repository.findCompletedForPlanned(userId, { skip: 10, take: 10 }),
+    ).resolves.toEqual({ data: [], total: 13 });
+    expect(prisma.task.findMany).toHaveBeenCalledWith({
+      where: { userId, completed: true },
+      skip: 10,
+      take: 10,
+      orderBy: [
+        { completedAt: { sort: 'desc', nulls: 'last' } },
+        { id: 'desc' },
+      ],
+    });
+    expect(prisma.task.count).toHaveBeenCalledWith({
+      where: { userId, completed: true },
+    });
+  });
+
+  it('preserves the original completion timestamp for an already-completed task', async () => {
+    prisma.task.findUnique.mockResolvedValue({
+      completed: true,
+    });
+    prisma.task.update.mockResolvedValue({
+      id: 'task_123',
+      completed: true,
+      completedAt: new Date('2026-12-20T00:00:00.000Z'),
+      dueDate: null,
+    });
+
+    await repository.update(userId, 'task_123', { completed: true });
+
+    expect(prisma.task.findUnique).toHaveBeenCalledWith({
+      where: { id: 'task_123', userId },
+      select: { completed: true },
+    });
+    expect(prisma.task.update).toHaveBeenCalledWith({
+      where: { id: 'task_123', userId },
+      data: {
+        title: undefined,
+        description: undefined,
+        completed: true,
+        priority: undefined,
+        dueDate: undefined,
+        dueTime: undefined,
+      },
+    });
+  });
+
+  it('clears the completion timestamp when reopening a completed task', async () => {
+    prisma.task.findUnique.mockResolvedValue({ completed: true });
+    prisma.task.update.mockResolvedValue({
+      id: 'task_123',
+      completed: false,
+      completedAt: null,
+      dueDate: null,
+      dueTime: null,
+    });
+
+    await expect(
+      repository.update(userId, 'task_123', { completed: false }),
+    ).resolves.toMatchObject({ completed: false });
+    expect(prisma.task.update).toHaveBeenCalledWith({
+      where: { id: 'task_123', userId },
+      data: expect.objectContaining({
+        completed: false,
+        completedAt: null,
+      }),
+    });
+  });
+
   it('updates and deletes tasks by ID', async () => {
     const task = {
       id: 'task_123',
@@ -145,6 +271,7 @@ describe('TasksRepository', () => {
       completed: true,
       priority: 'medium',
       dueDate: null,
+      dueTime: null,
       createdAt: new Date('2026-01-01T00:00:00.000Z'),
       updatedAt: new Date('2026-01-02T00:00:00.000Z'),
     };
@@ -163,14 +290,40 @@ describe('TasksRepository', () => {
         title: undefined,
         description: undefined,
         completed: true,
+        completedAt: expect.any(Date),
         priority: undefined,
         dueDate: null,
+        dueTime: undefined,
       },
     });
 
     await expect(repository.delete(userId, 'task_123')).resolves.toBe(task);
     expect(prisma.task.delete).toHaveBeenCalledWith({
       where: { id: 'task_123', userId },
+    });
+  });
+
+  it('clears only a due time while retaining the date', async () => {
+    const task = {
+      id: 'task_123',
+      dueDate: new Date('2026-12-31T00:00:00.000Z'),
+      dueTime: null,
+    };
+    prisma.task.update.mockResolvedValue(task);
+
+    await expect(
+      repository.update(userId, 'task_123', { dueTime: null }),
+    ).resolves.toMatchObject({ dueDate: '2026-12-31', dueTime: null });
+    expect(prisma.task.update).toHaveBeenCalledWith({
+      where: { id: 'task_123', userId },
+      data: {
+        title: undefined,
+        description: undefined,
+        completed: undefined,
+        priority: undefined,
+        dueDate: undefined,
+        dueTime: null,
+      },
     });
   });
 

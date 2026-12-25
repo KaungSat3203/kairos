@@ -1,1 +1,2 @@
-export const plannedQueryKey = (userId: string) => ["planned", userId] as const;
+export const plannedQueryKey = (userId: string, historyPage = 0) =>
+  ["planned", userId, historyPage] as const;

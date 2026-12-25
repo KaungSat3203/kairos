@@ -17,6 +17,7 @@ describe('EventsRepository scheduling conflict checks', () => {
     $transaction: ReturnType<typeof vi.fn>;
     event: {
       findMany: ReturnType<typeof vi.fn>;
+      count: ReturnType<typeof vi.fn>;
       update: ReturnType<typeof vi.fn>;
       findUnique: ReturnType<typeof vi.fn>;
     };
@@ -40,6 +41,7 @@ describe('EventsRepository scheduling conflict checks', () => {
       ),
       event: {
         findMany: vi.fn(),
+        count: vi.fn(),
         update: vi.fn(),
         findUnique: vi.fn(),
       },
@@ -199,7 +201,7 @@ describe('EventsRepository scheduling conflict checks', () => {
     );
   });
 
-  it('does not perform overlap checks for cancelled events', async () => {
+  it('does not update terminal events', async () => {
     transaction.event.findUnique.mockResolvedValue({
       id: 'event_cancelled',
       userId,
@@ -208,17 +210,16 @@ describe('EventsRepository scheduling conflict checks', () => {
       endAt,
     });
 
-    await repository.updateIfAvailable(userId, 'event_cancelled', {
-      title: 'Cancelled event',
-      startAt,
-      endAt,
-    });
+    await expect(
+      repository.updateIfAvailable(userId, 'event_cancelled', {
+        title: 'Cancelled event',
+        startAt,
+        endAt,
+      }),
+    ).resolves.toBeNull();
 
     expect(transaction.event.findMany).not.toHaveBeenCalled();
-    expect(transaction.event.update).toHaveBeenCalledWith({
-      where: { id: 'event_cancelled', userId },
-      data: { title: 'Cancelled event', startAt, endAt },
-    });
+    expect(transaction.event.update).not.toHaveBeenCalled();
   });
 
   it('does not treat a title-only edit as rescheduling', async () => {
@@ -243,9 +244,40 @@ describe('EventsRepository scheduling conflict checks', () => {
     await repository.cancel(userId, 'event_123');
 
     expect(prisma.event.update).toHaveBeenCalledWith({
-      where: { id: 'event_123', userId },
+      where: { id: 'event_123', userId, status: 'scheduled' },
       data: { status: 'cancelled' },
     });
+  });
+
+  it('lists only scheduled events that have not ended for Active Plans', async () => {
+    const now = new Date('2026-12-25T10:00:00.000Z');
+    await repository.findActiveForPlanned(userId, now);
+
+    expect(prisma.event.findMany).toHaveBeenCalledWith({
+      where: { userId, status: 'scheduled', endAt: { gt: now } },
+      orderBy: [{ startAt: 'asc' }, { id: 'asc' }],
+    });
+  });
+
+  it('paginates past events with outcomes and scopes results to owner', async () => {
+    const now = new Date('2026-12-25T10:00:00.000Z');
+    prisma.event.findMany.mockResolvedValue([]);
+    prisma.event.count.mockResolvedValue(12);
+
+    await expect(
+      repository.findActivityForPlanned(userId, now, { skip: 10, take: 10 }),
+    ).resolves.toEqual({ data: [], total: 12 });
+    const where = {
+      userId,
+      OR: [{ endAt: { lte: now } }, { status: 'cancelled' }],
+    };
+    expect(prisma.event.findMany).toHaveBeenCalledWith({
+      where,
+      skip: 10,
+      take: 10,
+      orderBy: [{ endAt: 'desc' }, { id: 'desc' }],
+    });
+    expect(prisma.event.count).toHaveBeenCalledWith({ where });
   });
 
   it('retrieves an event using both event and owner ids', async () => {

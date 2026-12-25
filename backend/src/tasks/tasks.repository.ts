@@ -12,10 +12,21 @@ function toDueDate(value: string | null | undefined) {
   return new Date(`${value}T00:00:00.000Z`);
 }
 
-function serializeTask<T extends { dueDate: Date | null }>(task: T) {
+function toDueTime(value: string | null | undefined) {
+  if (value === undefined || value === null) {
+    return value;
+  }
+
+  return new Date(`1970-01-01T${value}:00.000Z`);
+}
+
+function serializeTask<T extends { dueDate: Date | null; dueTime: Date | null }>(
+  task: T,
+) {
   return {
     ...task,
     dueDate: task.dueDate?.toISOString().slice(0, 10) ?? null,
+    dueTime: task.dueTime?.toISOString().slice(11, 16) ?? null,
   };
 }
 
@@ -31,6 +42,7 @@ export class TasksRepository {
         description: data.description,
         priority: data.priority,
         dueDate: toDueDate(data.dueDate),
+        dueTime: toDueTime(data.dueTime),
       },
     });
     return serializeTask(task);
@@ -87,6 +99,39 @@ export class TasksRepository {
     return tasks.map(serializeTask);
   }
 
+  async findActiveForPlanned(userId: string) {
+    const tasks = await this.prisma.task.findMany({
+      where: { userId, completed: false },
+      orderBy: [
+        { dueDate: { sort: 'asc', nulls: 'last' } },
+        { createdAt: 'asc' },
+        { id: 'asc' },
+      ],
+    });
+    return tasks.map(serializeTask);
+  }
+
+  async findCompletedForPlanned(
+    userId: string,
+    options: { skip: number; take: number },
+  ) {
+    const where = { userId, completed: true };
+    const [tasks, total] = await Promise.all([
+      this.prisma.task.findMany({
+        where,
+        skip: options.skip,
+        take: options.take,
+        orderBy: [
+          { completedAt: { sort: 'desc', nulls: 'last' } },
+          { id: 'desc' },
+        ],
+      }),
+      this.prisma.task.count({ where }),
+    ]);
+
+    return { data: tasks.map(serializeTask), total };
+  }
+
   async findById(userId: string, id: string) {
     const task = await this.prisma.task.findUnique({
       where: { id, userId },
@@ -95,14 +140,27 @@ export class TasksRepository {
   }
 
   async update(userId: string, id: string, data: UpdateTaskDto) {
+    const current =
+      data.completed === undefined
+        ? null
+        : await this.prisma.task.findUnique({
+            where: { id, userId },
+            select: { completed: true },
+          });
+    const completionChanged =
+      data.completed !== undefined && current?.completed !== data.completed;
     const task = await this.prisma.task.update({
       where: { id, userId },
       data: {
         title: data.title,
         description: data.description,
         completed: data.completed,
+        ...(completionChanged
+          ? { completedAt: data.completed ? new Date() : null }
+          : {}),
         priority: data.priority,
         dueDate: toDueDate(data.dueDate),
+        dueTime: toDueTime(data.dueTime),
       },
     });
     return serializeTask(task);

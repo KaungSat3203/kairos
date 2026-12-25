@@ -1,0 +1,2 @@
+ALTER TABLE "Task"
+ADD COLUMN "dueTime" TIME(0);

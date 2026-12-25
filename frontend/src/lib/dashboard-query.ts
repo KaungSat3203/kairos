@@ -8,6 +8,8 @@ export type DashboardTask = {
   completed: boolean;
   priority: "low" | "medium" | "high";
   dueDate: string | null;
+  dueTime: string | null;
+  isOverdue: boolean;
   date: string | null;
   sortAt: string | null;
   createdAt: string;

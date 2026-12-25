@@ -217,28 +217,62 @@ export function CalendarSkeleton() {
 
 export function PlannedSkeleton() {
   return (
-    <LoadingRegion label="Loading planned items" className="max-w-4xl">
-      <div className="space-y-7">
-        {Array.from({ length: 3 }, (_, groupIndex) => (
-          <section key={groupIndex}>
-            <Skeleton className="mb-3 h-4 w-28" />
-            <div className="overflow-hidden rounded-xl border border-border bg-surface">
-              {Array.from({ length: 3 }, (_, itemIndex) => (
-                <div
-                  key={itemIndex}
-                  className="flex items-center gap-3 border-b border-border px-4 py-3.5 last:border-0 sm:px-5"
-                >
-                  <Skeleton className="size-9 shrink-0 rounded-lg" />
-                  <div className="min-w-0 flex-1 space-y-2">
-                    <Skeleton className="h-4 w-2/3" />
+    <LoadingRegion
+      label="Loading planned workspace"
+      className="max-w-7xl"
+    >
+      <div className="grid items-start gap-10 lg:grid-cols-[minmax(0,1.2fr)_minmax(19rem,0.8fr)] lg:gap-12">
+        <div className="space-y-7">
+          <Skeleton className="mb-4 h-6 w-36" />
+          {Array.from({ length: 3 }, (_, groupIndex) => (
+            <section key={groupIndex}>
+              <Skeleton className="mb-3 h-4 w-28" />
+              <div className="divide-y divide-border border-y border-border">
+                {Array.from({ length: 3 }, (_, itemIndex) => (
+                  <div
+                    key={itemIndex}
+                    className="flex items-center gap-3 px-4 py-3 sm:px-5"
+                  >
+                    <Skeleton className="size-8 shrink-0 rounded-md" />
+                    <div className="min-w-0 flex-1 space-y-2">
+                      <Skeleton className="h-4 w-2/3" />
+                      <Skeleton className="h-3 w-2/5" />
+                    </div>
+                    <Skeleton className="h-7 w-16 rounded-lg" />
+                  </div>
+                ))}
+              </div>
+            </section>
+          ))}
+        </div>
+        <div className="space-y-8 border-t border-border pt-6 lg:border-l lg:border-t-0 lg:pl-8 lg:pt-0">
+          <section>
+            <Skeleton className="mb-4 h-6 w-40" />
+            <Skeleton className="mb-3 h-4 w-44" />
+            <div className="space-y-4 border-y border-border py-3">
+              {Array.from({ length: 3 }, (_, index) => (
+                <div key={index} className="flex gap-3">
+                  <Skeleton className="size-5 rounded-full" />
+                  <div className="flex-1 space-y-2">
+                    <Skeleton className="h-4 w-3/4" />
                     <Skeleton className="h-3 w-2/5" />
                   </div>
-                  <Skeleton className="h-8 w-20 rounded-lg" />
                 </div>
               ))}
             </div>
           </section>
-        ))}
+            <section>
+              <Skeleton className="mb-3 h-4 w-28" />
+              <div className="space-y-4 border-y border-border py-3">
+                {Array.from({ length: 2 }, (_, index) => (
+                  <div key={index} className="space-y-2">
+                    <Skeleton className="h-4 w-3/4" />
+                    <Skeleton className="h-3 w-2/5" />
+                  </div>
+                ))}
+              </div>
+            </section>
+        </div>
       </div>
     </LoadingRegion>
   );

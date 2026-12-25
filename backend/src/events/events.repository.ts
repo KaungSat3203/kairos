@@ -7,6 +7,7 @@ type EventWriteData = {
   description?: string | null;
   startAt: Date;
   endAt: Date;
+  status?: 'scheduled' | 'cancelled' | 'completed' | 'missed';
 };
 
 @Injectable()
@@ -51,6 +52,34 @@ export class EventsRepository {
     });
   }
 
+  findActiveForPlanned(userId: string, now: Date) {
+    return this.prisma.event.findMany({
+      where: { userId, status: 'scheduled', endAt: { gt: now } },
+      orderBy: [{ startAt: 'asc' }, { id: 'asc' }],
+    });
+  }
+
+  async findActivityForPlanned(
+    userId: string,
+    now: Date,
+    options: { skip: number; take: number },
+  ) {
+    const where: Prisma.EventWhereInput = {
+      userId,
+      OR: [{ endAt: { lte: now } }, { status: 'cancelled' }],
+    };
+    const [events, total] = await Promise.all([
+      this.prisma.event.findMany({
+        where,
+        skip: options.skip,
+        take: options.take,
+        orderBy: [{ endAt: 'desc' }, { id: 'desc' }],
+      }),
+      this.prisma.event.count({ where }),
+    ]);
+    return { data: events, total };
+  }
+
   createIfAvailable(userId: string, data: EventWriteData) {
     return this.prisma.$transaction(async (transaction) => {
       await this.acquireScheduleLock(transaction, userId);
@@ -76,6 +105,7 @@ export class EventsRepository {
         where: { id, userId },
       });
       if (!current) return null;
+      if (current.status !== 'scheduled') return null;
 
       const scheduleChanged =
         current.startAt.getTime() !== data.startAt.getTime() ||
@@ -101,7 +131,7 @@ export class EventsRepository {
 
   cancel(userId: string, id: string) {
     return this.prisma.event.update({
-      where: { id, userId },
+      where: { id, userId, status: 'scheduled' },
       data: { status: 'cancelled' },
     });
   }

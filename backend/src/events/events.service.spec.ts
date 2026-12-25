@@ -135,6 +135,7 @@ describe('EventsService', () => {
     const current = {
       id: 'event_123',
       userId: 'user_123',
+      status: 'scheduled',
       title: 'Meeting',
       description: null,
       startAt: new Date('2026-12-25T02:30:00.000Z'),
@@ -164,6 +165,10 @@ describe('EventsService', () => {
 
   it('cancels the event through the owner-scoped repository', async () => {
     const cancelled = { id: 'event_123', status: 'cancelled' };
+    eventsRepository.findById.mockResolvedValue({
+      id: 'event_123',
+      status: 'scheduled',
+    });
     eventsRepository.cancel.mockResolvedValue(cancelled);
 
     await expect(service.cancel('user_123', 'event_123')).resolves.toBe(
@@ -173,6 +178,49 @@ describe('EventsService', () => {
       'user_123',
       'event_123',
     );
+  });
+
+  it('only records completed or missed outcomes after the event has ended', async () => {
+    const current = {
+      id: 'event_123',
+      status: 'scheduled',
+      title: 'Meeting',
+      description: null,
+      startAt: new Date(Date.now() - 3_600_000),
+      endAt: new Date(Date.now() - 1_000),
+    };
+    eventsRepository.findById.mockResolvedValue(current);
+    eventsRepository.updateIfAvailable.mockResolvedValue({
+      event: { ...current, status: 'missed' },
+      conflicts: [],
+    });
+
+    await expect(
+      service.update('user_123', 'event_123', { status: 'missed' }),
+    ).resolves.toMatchObject({
+      success: true,
+      event: { status: 'missed' },
+    });
+
+    eventsRepository.findById.mockResolvedValue({
+      ...current,
+      endAt: new Date(Date.now() + 60_000),
+    });
+    await expect(
+      service.update('user_123', 'event_123', { status: 'completed' }),
+    ).rejects.toThrow(BadRequestException);
+  });
+
+  it('rejects event status transitions from terminal outcomes', async () => {
+    eventsRepository.findById.mockResolvedValue({
+      id: 'event_123',
+      status: 'cancelled',
+      endAt: new Date(Date.now() - 1_000),
+    });
+
+    await expect(
+      service.update('user_123', 'event_123', { status: 'completed' }),
+    ).rejects.toThrow(BadRequestException);
   });
 
   it('retrieves only scheduled events for the requested owner', async () => {

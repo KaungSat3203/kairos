@@ -10,6 +10,7 @@ function task(
   dueDate: string | null,
   completed = false,
   priority: PlannedTaskItem['priority'] = 'medium',
+  isOverdue = false,
 ): PlannedTaskItem {
   return {
     type: 'task',
@@ -19,6 +20,8 @@ function task(
     completed,
     priority,
     dueDate,
+    dueTime: null,
+    isOverdue,
     date: dueDate,
     sortAt: null,
     createdAt: '2026-01-01T00:00:00.000Z',
@@ -53,7 +56,7 @@ describe('DashboardService', () => {
       findAll: vi.fn().mockResolvedValue({
         timeZone: 'America/New_York',
         items: [
-          task('overdue', '2026-03-07', false, 'low'),
+          task('overdue', '2026-03-07', false, 'low', true),
           task('completed-today', '2026-03-08', true, 'high'),
           task('open-today', '2026-03-08', false, 'medium'),
           task('future-high', '2026-03-12', false, 'high'),

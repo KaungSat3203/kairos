@@ -16,11 +16,16 @@ import {
 } from "@/components/loading-skeletons";
 import { useWorkspaceLayout } from "@/components/workspace-layout";
 import PlannedView from "@/components/planned-view";
+import TaskEditorDialog from "@/components/task-editor-dialog";
+import TaskActionButton from "@/components/task-action-button";
+import TaskUndoToast from "@/components/task-undo-toast";
+import type { TaskFormValues } from "@/components/task-form-fields";
 import { plannedQueryKey } from "@/lib/planned-query";
 import { dashboardOverviewQueryPrefix } from "@/lib/dashboard-query";
 import {
   addCalendarDays,
   formatDateInTimezone,
+  formatTimeOfDay,
   getLocalDateInTimezone,
   normalizeTimeZone,
 } from "@/lib/time-zone";
@@ -32,6 +37,8 @@ type Task = {
   completed: boolean;
   priority: "low" | "medium" | "high";
   dueDate: string | null;
+  dueTime: string | null;
+  isOverdue: boolean;
   createdAt: string;
   updatedAt: string;
 };
@@ -145,11 +152,23 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [assistantOpen, setAssistantOpen] = useState(false);
+  const [editingTask, setEditingTask] = useState<Task | null>(null);
+  const [undoTask, setUndoTask] = useState<{ id: string; title: string } | null>(
+    null,
+  );
+  const [undoSaving, setUndoSaving] = useState(false);
+  const [savingTaskId, setSavingTaskId] = useState("");
   const [calendarMonth, setCalendarMonth] = useState<string | null>(null);
   const [selectedCalendarDate, setSelectedCalendarDate] = useState("");
   const assistantTriggerRef = useRef<HTMLButtonElement>(null);
   const showSessionSkeleton = useDelayedLoading(!user);
   const showCalendarSkeleton = useDelayedLoading(loading);
+
+  const notifyTaskCompleted = useCallback((task: { id: string; title: string }) => {
+    setUndoTask({ id: task.id, title: task.title });
+  }, []);
+
+  const dismissUndo = useCallback(() => setUndoTask(null), []);
 
   const loadTasks = useCallback(async () => {
     setLoading(true);
@@ -195,11 +214,13 @@ export default function DashboardPage() {
 
   async function completeTask(task: Task) {
     setError("");
+    setSavingTaskId(task.id);
     try {
       await apiRequest<Task>(`/tasks/${task.id}`, {
         method: "PATCH",
         body: JSON.stringify({ completed: !task.completed }),
       });
+      if (!task.completed) notifyTaskCompleted(task);
       if (user) {
         void queryClient.invalidateQueries({
           queryKey: plannedQueryKey(user.id),
@@ -215,10 +236,14 @@ export default function DashboardPage() {
           ? requestError.message
           : "Could not update task",
       );
+    } finally {
+      setSavingTaskId("");
     }
   }
 
   async function deleteTask(task: Task) {
+    if (!window.confirm(`Delete "${task.title}"? This cannot be undone.`))
+      return;
     setError("");
     try {
       await apiRequest<null>(`/tasks/${task.id}`, { method: "DELETE" });
@@ -237,6 +262,62 @@ export default function DashboardPage() {
           ? requestError.message
           : "Could not delete task",
       );
+    }
+  }
+
+  async function saveTask(task: Task, values: TaskFormValues) {
+    const updated = await apiRequest<Task>(`/tasks/${task.id}`, {
+      method: "PATCH",
+      body: JSON.stringify({
+        title: values.title,
+        description: values.description || null,
+        priority: values.priority,
+        dueDate: values.dueDate || null,
+        dueTime: values.dueTime || null,
+      }),
+    });
+    setTasks((current) =>
+      current.map((item) => (item.id === task.id ? updated : item)),
+    );
+    if (user) {
+      void queryClient.invalidateQueries({
+        queryKey: plannedQueryKey(user.id),
+      });
+      void queryClient.invalidateQueries({
+        queryKey: dashboardOverviewQueryPrefix(user.id),
+      });
+    }
+  }
+
+  async function undoTaskCompletion() {
+    if (!undoTask || undoSaving) return;
+    setUndoSaving(true);
+    setError("");
+    try {
+      await apiRequest<Task>(`/tasks/${undoTask.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ completed: false }),
+      });
+      dismissUndo();
+      if (user) {
+        await Promise.all([
+          queryClient.invalidateQueries({
+            queryKey: plannedQueryKey(user.id),
+          }),
+          queryClient.invalidateQueries({
+            queryKey: dashboardOverviewQueryPrefix(user.id),
+          }),
+        ]);
+      }
+      if (activeView === "calendar") await loadTasks();
+    } catch (requestError) {
+      setError(
+        requestError instanceof Error
+          ? requestError.message
+          : "Could not undo task completion.",
+      );
+    } finally {
+      setUndoSaving(false);
     }
   }
 
@@ -376,44 +457,47 @@ export default function DashboardPage() {
                   </p>
                 )}
                 {task.dueDate && (
-                  <p className="mt-3 inline-flex items-center gap-1.5 text-xs text-muted">
+                  <p
+                    className={`mt-3 inline-flex items-center gap-1.5 text-xs ${
+                      task.isOverdue ? "font-medium text-danger" : "text-muted"
+                    }`}
+                  >
                     <SidebarIcon name="calendar" className="size-3.5" />
-                    Due{" "}
+                    {task.isOverdue ? "Overdue · " : "Due "}
                     {formatDateInTimezone(
                       task.dueDate,
                       timeZone,
                       undefined,
                       user?.dateFormat ?? "month_day_year",
                     )}
+                    {task.dueTime &&
+                      ` at ${formatTimeOfDay(
+                        task.dueTime,
+                        user?.timeFormat ?? "twelve_hour",
+                      )}`}
                   </p>
                 )}
               </div>
 
-              <div className="flex shrink-0 items-center gap-2 border-t border-border pt-3 sm:border-0 sm:pt-0">
-                <button
-                  type="button"
+              <div className="flex shrink-0 items-center justify-end gap-1 border-t border-border pt-3 sm:border-0 sm:pt-0">
+                <TaskActionButton
+                  action={task.completed ? "reopen" : "complete"}
+                  label={`${task.completed ? "Reopen" : "Complete"} ${task.title}`}
+                  disabled={savingTaskId === task.id}
                   onClick={() => void completeTask(task)}
-                  aria-label={
-                    task.completed
-                      ? `Reopen ${task.title}`
-                      : `Complete ${task.title}`
-                  }
-                  className={`rounded-lg border px-3 py-2 text-xs font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-azure ${
-                    task.completed
-                      ? "border-border text-secondary hover:bg-background hover:text-foreground"
-                      : "border-brand-azure/30 text-brand-blue hover:bg-brand-azure/10 dark:text-brand-cyan"
-                  }`}
-                >
-                  {task.completed ? "Reopen" : "Complete"}
-                </button>
-                <button
-                  type="button"
+                />
+                <TaskActionButton
+                  action="edit"
+                  label={`Edit ${task.title}`}
+                  disabled={savingTaskId === task.id}
+                  onClick={() => setEditingTask(task)}
+                />
+                <TaskActionButton
+                  action="delete"
+                  label={`Delete ${task.title}`}
+                  disabled={savingTaskId === task.id}
                   onClick={() => void deleteTask(task)}
-                  aria-label={`Delete ${task.title}`}
-                  className="rounded-lg px-3 py-2 text-xs font-medium text-muted transition hover:bg-danger-surface hover:text-danger focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-danger"
-                >
-                  Delete
-                </button>
+                />
               </div>
             </div>
           </article>
@@ -428,24 +512,18 @@ export default function DashboardPage() {
         <div className="mx-auto max-w-6xl px-4 pb-12 pt-7 sm:px-8 sm:pt-9">
           {activeView !== "dashboard" && (
             <section className="mb-7">
-              <p className="text-sm font-medium text-brand-blue dark:text-brand-cyan">
-                {activeView === "calendar"
-                  ? calendarTitle
-                  : "Your tasks and scheduled commitments, together."}
-              </p>
-              <h1 className="mt-1.5 text-[28px] font-semibold tracking-tight sm:text-[32px]">
+              {activeView === "calendar" && (
+                <p className="text-sm font-medium text-brand-blue dark:text-brand-cyan">
+                  {calendarTitle}
+                </p>
+              )}
+              <h1
+                className={`text-[28px] font-semibold tracking-tight sm:text-[32px] ${
+                  activeView === "calendar" ? "mt-1.5" : ""
+                }`}
+              >
                 {currentViewTitle}
               </h1>
-              {activeView === "planned" && (
-                <p className="mt-2 text-sm text-secondary">
-                  Deadlines and reserved time, in chronological order.
-                </p>
-              )}
-              {activeView === "calendar" && (
-                <p className="mt-2 text-sm text-secondary">
-                  Tasks with due dates, arranged by day.
-                </p>
-              )}
             </section>
           )}
 
@@ -458,9 +536,19 @@ export default function DashboardPage() {
             </p>
           )}
 
-          {activeView === "dashboard" && <DailyDashboard user={user} />}
+          {activeView === "dashboard" && (
+            <DailyDashboard
+              user={user}
+              onTaskCompleted={notifyTaskCompleted}
+            />
+          )}
 
-          {activeView === "planned" && <PlannedView user={user} />}
+          {activeView === "planned" && (
+            <PlannedView
+              user={user}
+              onTaskCompleted={notifyTaskCompleted}
+            />
+          )}
 
           {activeView === "calendar" &&
             (loading ? (
@@ -614,6 +702,25 @@ export default function DashboardPage() {
         />
       </button>
       <AiAssistantPanel open={assistantOpen} onClose={closeAssistant} />
+      {editingTask && (
+        <TaskEditorDialog
+          initialValues={{
+            title: editingTask.title,
+            description: editingTask.description ?? "",
+            priority: editingTask.priority,
+            dueDate: editingTask.dueDate ?? "",
+            dueTime: editingTask.dueTime ?? "",
+          }}
+          onClose={() => setEditingTask(null)}
+          onSave={(values) => saveTask(editingTask, values)}
+        />
+      )}
+      <TaskUndoToast
+        task={undoTask}
+        saving={undoSaving}
+        onUndo={() => void undoTaskCompletion()}
+        onDismiss={dismissUndo}
+      />
     </div>
   );
 }

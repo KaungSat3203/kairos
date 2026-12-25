@@ -73,6 +73,18 @@ export class EventsService {
     return this.eventsRepository.findAll(userId, undefined, true);
   }
 
+  findActiveForPlanned(userId: string, now: Date) {
+    return this.eventsRepository.findActiveForPlanned(userId, now);
+  }
+
+  findActivityForPlanned(
+    userId: string,
+    now: Date,
+    options: { skip: number; take: number },
+  ) {
+    return this.eventsRepository.findActivityForPlanned(userId, now, options);
+  }
+
   async findById(userId: string, id: string) {
     const event = await this.eventsRepository.findById(userId, id);
     if (!event) throw new NotFoundException('Event not found');
@@ -85,6 +97,19 @@ export class EventsService {
     }
     const current = await this.eventsRepository.findById(userId, id);
     if (!current) throw new NotFoundException('Event not found');
+    if (data.status !== undefined) {
+      if (current.status !== 'scheduled') {
+        throw new BadRequestException('Invalid event status transition');
+      }
+      if (
+        (data.status === 'completed' || data.status === 'missed') &&
+        current.endAt > new Date()
+      ) {
+        throw new BadRequestException(
+          'An event can only be completed or marked missed after it ends',
+        );
+      }
+    }
 
     const timeZone = await this.getUserTimeZone(userId);
     const startAt =
@@ -103,6 +128,7 @@ export class EventsService {
         data.description === undefined ? current.description : data.description,
       startAt,
       endAt,
+      ...(data.status === undefined ? {} : { status: data.status }),
     });
     if (!result) throw new NotFoundException('Event not found');
     if (result.conflicts.length > 0) {
@@ -129,6 +155,11 @@ export class EventsService {
   }
 
   async cancel(userId: string, id: string) {
+    const current = await this.eventsRepository.findById(userId, id);
+    if (!current) throw new NotFoundException('Event not found');
+    if (current.status !== 'scheduled') {
+      throw new BadRequestException('Only scheduled events can be cancelled');
+    }
     try {
       return await this.eventsRepository.cancel(userId, id);
     } catch (error) {

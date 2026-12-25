@@ -10,6 +10,9 @@ import {
   DashboardOverviewSkeleton,
   useDelayedLoading,
 } from "@/components/loading-skeletons";
+import TaskFormFields, {
+  type TaskFormValues,
+} from "@/components/task-form-fields";
 import {
   dashboardOverviewQueryKey,
   dashboardToday,
@@ -20,6 +23,7 @@ import {
 import {
   formatDateInTimezone,
   formatTimeInTimezone,
+  formatTimeOfDay,
   getGreetingInTimezone,
   normalizeTimeZone,
 } from "@/lib/time-zone";
@@ -69,7 +73,13 @@ function DashboardIcon({
   );
 }
 
-export default function DailyDashboard({ user }: { user: AuthUser }) {
+export default function DailyDashboard({
+  user,
+  onTaskCompleted,
+}: {
+  user: AuthUser;
+  onTaskCompleted: (task: { id: string; title: string }) => void;
+}) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const { setOpenTasksCount } = useWorkspaceLayout();
@@ -107,15 +117,36 @@ export default function DailyDashboard({ user }: { user: AuthUser }) {
   const [actionError, setActionError] = useState("");
   const [saving, setSaving] = useState(false);
   const [savingTaskId, setSavingTaskId] = useState("");
-  const [taskTitle, setTaskTitle] = useState("");
-  const [taskDescription, setTaskDescription] = useState("");
-  const [taskPriority, setTaskPriority] =
-    useState<DashboardTask["priority"]>("medium");
-  const [taskDueDate, setTaskDueDate] = useState("");
+  const [taskForm, setTaskForm] = useState<TaskFormValues>({
+    title: "",
+    description: "",
+    priority: "medium",
+    dueDate: "",
+    dueTime: "",
+  });
   const [eventTitle, setEventTitle] = useState("");
   const [eventDescription, setEventDescription] = useState("");
   const [eventStartAt, setEventStartAt] = useState("");
   const [eventEndAt, setEventEndAt] = useState("");
+
+  function changeTaskForm(field: keyof TaskFormValues, value: string) {
+    setTaskForm((current) => {
+      if (field === "priority") {
+        return {
+          ...current,
+          priority: value as TaskFormValues["priority"],
+        };
+      }
+      if (field === "dueDate") {
+        return {
+          ...current,
+          dueDate: value,
+          dueTime: value ? current.dueTime : "",
+        };
+      }
+      return { ...current, [field]: value };
+    });
+  }
 
   const refreshOverview = async () => {
     await Promise.all([
@@ -132,6 +163,7 @@ export default function DailyDashboard({ user }: { user: AuthUser }) {
         method: "PATCH",
         body: JSON.stringify({ completed: !task.completed }),
       });
+      if (!task.completed) onTaskCompleted(task);
       await refreshOverview();
     } catch (requestError) {
       setActionError(
@@ -152,16 +184,20 @@ export default function DailyDashboard({ user }: { user: AuthUser }) {
       await apiRequest("/tasks", {
         method: "POST",
         body: JSON.stringify({
-          title: taskTitle,
-          description: taskDescription || undefined,
-          priority: taskPriority,
-          dueDate: taskDueDate || undefined,
+          title: taskForm.title,
+          description: taskForm.description || null,
+          priority: taskForm.priority,
+          dueDate: taskForm.dueDate || null,
+          dueTime: taskForm.dueTime || null,
         }),
       });
-      setTaskTitle("");
-      setTaskDescription("");
-      setTaskPriority("medium");
-      setTaskDueDate("");
+      setTaskForm({
+        title: "",
+        description: "",
+        priority: "medium",
+        dueDate: "",
+        dueTime: "",
+      });
       setDialog(null);
       await refreshOverview();
     } catch (requestError) {
@@ -241,9 +277,6 @@ export default function DailyDashboard({ user }: { user: AuthUser }) {
           <h2 className="mt-1 text-[26px] font-semibold tracking-tight sm:text-[30px]">
             {greeting ?? "Hello"}, {user.name}.
           </h2>
-          <p className="mt-1 text-sm text-secondary">
-            A clear view of what matters today.
-          </p>
         </div>
         <div className="flex flex-wrap gap-2">
           <button
@@ -377,11 +410,14 @@ export default function DailyDashboard({ user }: { user: AuthUser }) {
                             <>
                               <span aria-hidden="true">·</span>
                               <span>
-                                {task.dueDate < date
-                                  ? `Overdue · ${task.dueDate}`
+                                {task.isOverdue
+                                  ? `Overdue · ${formatDateInTimezone(task.dueDate, timeZone, undefined, user.dateFormat)}`
                                   : task.dueDate === date
                                     ? "Due today"
-                                    : `Due ${task.dueDate}`}
+                                    : `Due ${formatDateInTimezone(task.dueDate, timeZone, undefined, user.dateFormat)}`}
+                                {task.dueTime
+                                  ? ` at ${formatTimeOfDay(task.dueTime, user.timeFormat)}`
+                                  : ""}
                               </span>
                             </>
                           )}
@@ -492,7 +528,7 @@ export default function DailyDashboard({ user }: { user: AuthUser }) {
                               {item.type === "event"
                                 ? `${formatDateInTimezone(item.date, timeZone, undefined, user.dateFormat)} · ${formatTimeInTimezone(item.startAt, timeZone, user.timeFormat)}`
                                 : item.date
-                                  ? `Task deadline · ${formatDateInTimezone(item.date, timeZone, undefined, user.dateFormat)}`
+                                  ? `Task deadline · ${formatDateInTimezone(item.date, timeZone, undefined, user.dateFormat)}${item.dueTime ? ` at ${formatTimeOfDay(item.dueTime, user.timeFormat)}` : ""}`
                                   : "Task without a due date"}
                             </span>
                           </span>
@@ -560,55 +596,13 @@ export default function DailyDashboard({ user }: { user: AuthUser }) {
 
             {dialog === "task" ? (
               <form onSubmit={createTask} className="space-y-4">
-                <label className="block text-sm font-medium">
-                  Title
-                  <input
-                    value={taskTitle}
-                    onChange={(event) => setTaskTitle(event.target.value)}
-                    className={fieldClassName}
-                    maxLength={200}
-                    required
-                    autoFocus
-                  />
-                </label>
-                <label className="block text-sm font-medium">
-                  Description{" "}
-                  <span className="font-normal text-muted">(optional)</span>
-                  <textarea
-                    value={taskDescription}
-                    onChange={(event) => setTaskDescription(event.target.value)}
-                    className={`${fieldClassName} min-h-20 resize-y`}
-                    maxLength={2000}
-                  />
-                </label>
-                <div className="grid grid-cols-2 gap-3">
-                  <label className="text-sm font-medium">
-                    Priority
-                    <select
-                      value={taskPriority}
-                      onChange={(event) =>
-                        setTaskPriority(
-                          event.target.value as DashboardTask["priority"],
-                        )
-                      }
-                      className={fieldClassName}
-                    >
-                      <option value="low">Low</option>
-                      <option value="medium">Medium</option>
-                      <option value="high">High</option>
-                    </select>
-                  </label>
-                  <label className="text-sm font-medium">
-                    Due date{" "}
-                    <span className="font-normal text-muted">(optional)</span>
-                    <input
-                      type="date"
-                      value={taskDueDate}
-                      onChange={(event) => setTaskDueDate(event.target.value)}
-                      className={fieldClassName}
-                    />
-                  </label>
-                </div>
+                <TaskFormFields
+                  values={taskForm}
+                  onChange={changeTaskForm}
+                  idPrefix="quick-task"
+                  disabled={saving}
+                  autoFocusTitle
+                />
                 <button
                   type="submit"
                   disabled={saving}

@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { Prisma } from '../generated/prisma/client.js';
+import { UsersRepository } from '../auth/users.repository.js';
 import { TasksRepository } from './tasks.repository.js';
 import { TasksService } from './tasks.service.js';
 
@@ -14,6 +15,7 @@ describe('TasksService', () => {
     update: ReturnType<typeof vi.fn>;
     delete: ReturnType<typeof vi.fn>;
   };
+  let usersRepository: { findTimeZone: ReturnType<typeof vi.fn> };
 
   beforeEach(async () => {
     tasksRepository = {
@@ -23,11 +25,15 @@ describe('TasksService', () => {
       update: vi.fn(),
       delete: vi.fn(),
     };
+    usersRepository = {
+      findTimeZone: vi.fn().mockResolvedValue('Asia/Yangon'),
+    };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         TasksService,
         { provide: TasksRepository, useValue: tasksRepository },
+        { provide: UsersRepository, useValue: usersRepository },
       ],
     }).compile();
 
@@ -39,7 +45,10 @@ describe('TasksService', () => {
     const task = { id: 'task_123', ...data };
     tasksRepository.create.mockResolvedValue(task);
 
-    await expect(service.create(userId, data)).resolves.toBe(task);
+    await expect(service.create(userId, data)).resolves.toMatchObject({
+      ...task,
+      isOverdue: false,
+    });
     expect(tasksRepository.create).toHaveBeenCalledWith(userId, data);
   });
 
@@ -52,7 +61,7 @@ describe('TasksService', () => {
 
     await expect(
       service.findAll(userId, { page: 2, limit: 5, completed: false }),
-    ).resolves.toBe(page);
+    ).resolves.toMatchObject(page);
     expect(tasksRepository.findAll).toHaveBeenCalledWith(userId, {
       page: 2,
       limit: 5,
@@ -70,13 +79,13 @@ describe('TasksService', () => {
     });
   });
 
-  it('rejects page numbers that produce unsafe database offsets', () => {
-    expect(() =>
+  it('rejects page numbers that produce unsafe database offsets', async () => {
+    await expect(
       service.findAll(userId, {
         page: Number.MAX_SAFE_INTEGER,
         limit: 100,
       }),
-    ).toThrow(BadRequestException);
+    ).rejects.toThrow(BadRequestException);
     expect(tasksRepository.findAll).not.toHaveBeenCalled();
   });
 
@@ -86,12 +95,17 @@ describe('TasksService', () => {
       title: 'Read a book',
       description: null,
       completed: false,
+      dueDate: null,
+      dueTime: null,
       createdAt: new Date(),
       updatedAt: new Date(),
     };
     tasksRepository.findById.mockResolvedValue(task);
 
-    await expect(service.findById(userId, task.id)).resolves.toEqual(task);
+    await expect(service.findById(userId, task.id)).resolves.toEqual({
+      ...task,
+      isOverdue: false,
+    });
     expect(tasksRepository.findById).toHaveBeenCalledWith(userId, task.id);
   });
 
@@ -112,9 +126,10 @@ describe('TasksService', () => {
     };
     tasksRepository.update.mockResolvedValue(updatedTask);
 
-    await expect(service.update(userId, 'task_123', data)).resolves.toEqual(
-      updatedTask,
-    );
+    await expect(service.update(userId, 'task_123', data)).resolves.toEqual({
+      ...updatedTask,
+      isOverdue: false,
+    });
     expect(tasksRepository.update).toHaveBeenCalledWith(
       userId,
       'task_123',
@@ -137,23 +152,98 @@ describe('TasksService', () => {
   });
 
   it('allows setting or clearing only the due date', async () => {
+    tasksRepository.findById.mockResolvedValue({
+      dueDate: null,
+      dueTime: null,
+    });
     tasksRepository.update.mockResolvedValue({
       id: 'task_123',
       dueDate: '2026-12-31',
+      dueTime: null,
     });
 
     await expect(
       service.update(userId, 'task_123', { dueDate: '2026-12-31' }),
     ).resolves.toMatchObject({ dueDate: '2026-12-31' });
 
+    tasksRepository.findById.mockResolvedValue({
+      dueDate: '2026-12-31',
+      dueTime: '17:00',
+    });
     tasksRepository.update.mockResolvedValue({
       id: 'task_123',
       dueDate: null,
+      dueTime: null,
     });
 
     await expect(
       service.update(userId, 'task_123', { dueDate: null }),
-    ).resolves.toMatchObject({ dueDate: null });
+    ).resolves.toMatchObject({ dueDate: null, dueTime: null });
+    expect(tasksRepository.update).toHaveBeenLastCalledWith(
+      userId,
+      'task_123',
+      { dueDate: null, dueTime: null },
+    );
+  });
+
+  it('allows setting only a due time while retaining the stored date', async () => {
+    tasksRepository.findById.mockResolvedValue({
+      dueDate: '2026-12-31',
+      dueTime: null,
+    });
+    tasksRepository.update.mockResolvedValue({
+      id: 'task_123',
+      dueDate: '2026-12-31',
+      dueTime: '18:30',
+    });
+
+    await expect(
+      service.update(userId, 'task_123', { dueTime: '18:30' }),
+    ).resolves.toMatchObject({ dueDate: '2026-12-31', dueTime: '18:30' });
+    expect(tasksRepository.update).toHaveBeenCalledWith(
+      userId,
+      'task_123',
+      expect.objectContaining({ dueDate: undefined, dueTime: '18:30' }),
+    );
+  });
+
+  it('validates timed deadlines in the authenticated user time zone', async () => {
+    const task = {
+      id: 'task_123',
+      title: 'Send report',
+      dueDate: '2026-12-25',
+      dueTime: '17:00',
+    };
+    tasksRepository.create.mockResolvedValue(task);
+
+    await expect(
+      service.create(userId, {
+        title: task.title,
+        dueDate: task.dueDate,
+        dueTime: task.dueTime,
+      }),
+    ).resolves.toMatchObject({ dueTime: '17:00' });
+    expect(usersRepository.findTimeZone).toHaveBeenCalledWith(userId);
+  });
+
+  it('rejects a due time without a due date', async () => {
+    await expect(
+      service.create(userId, { title: 'No date', dueTime: '17:00' }),
+    ).rejects.toThrow(BadRequestException);
+    expect(tasksRepository.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects local times that do not exist in the saved time zone', async () => {
+    usersRepository.findTimeZone.mockResolvedValue('America/New_York');
+
+    await expect(
+      service.create(userId, {
+        title: 'DST gap',
+        dueDate: '2026-03-08',
+        dueTime: '02:30',
+      }),
+    ).rejects.toThrow(BadRequestException);
+    expect(tasksRepository.create).not.toHaveBeenCalled();
   });
 
   it('rejects an empty patch without calling the repository', async () => {

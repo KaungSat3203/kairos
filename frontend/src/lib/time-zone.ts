@@ -117,6 +117,20 @@ export function formatTimeInTimezone(
   }).format(date);
 }
 
+export function formatTimeOfDay(
+  value: string,
+  timeFormat: TimeFormat = "twelve_hour",
+) {
+  const [hour, minute] = value.split(":").map(Number);
+  const time = new Date(Date.UTC(2000, 0, 1, hour, minute));
+  return new Intl.DateTimeFormat("en", {
+    timeZone: "UTC",
+    hour: "numeric",
+    minute: "2-digit",
+    hourCycle: timeFormat === "twenty_four_hour" ? "h23" : "h12",
+  }).format(time);
+}
+
 export function addCalendarDays(value: string, count: number): string {
   const [year, month, day] = value.split("-").map(Number);
   const date = new Date(Date.UTC(year, month - 1, day + count));
