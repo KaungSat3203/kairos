@@ -9,8 +9,9 @@ const sora = Sora({
 });
 
 export const metadata: Metadata = {
-  title: "Kairos",
-  description: "Personal task planning and AI assistance",
+  title: "Kairos — Your AI productivity agent",
+  description:
+    "Tell Kairos what you need to get done. It organizes your tasks, plans your schedule, and takes care of the details.",
   icons: {
     icon: [{ url: "/Kairos.svg", type: "image/svg+xml" }],
   },

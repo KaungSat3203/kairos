@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { FormEvent, Suspense, useEffect, useRef, useState } from "react";
-import { API_URL, apiRequest } from "@/lib/api";
+import { apiRequest } from "@/lib/api";
 import {
   AuthUser,
   clearAuth,
@@ -11,6 +11,13 @@ import {
   storeAuth,
 } from "@/lib/auth";
 import { detectBrowserTimezone } from "@/lib/time-zone";
+import {
+  AUTH_INPUT_CLASS_NAME,
+  AUTH_PRIMARY_BUTTON_CLASS_NAME,
+  AuthDivider,
+  AuthPageShell,
+  GoogleAuthButton,
+} from "@/components/auth-page-shell";
 
 type LoginResponse = {
   accessToken: string;
@@ -96,12 +103,14 @@ function LoginForm() {
   }
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-background px-6 text-foreground">
-      <section className="w-full max-w-md rounded-xl border border-border bg-surface p-8">
-        <p className="text-sm font-semibold uppercase tracking-[0.3em] text-muted">
-          Kairos
+    <AuthPageShell>
+      <section>
+        <p className="text-xs font-medium uppercase tracking-[0.14em] text-muted">
+          Sign in
         </p>
-        <h1 className="mt-3 text-3xl font-semibold">Welcome back</h1>
+        <h1 className="mt-3 text-3xl font-semibold tracking-tight">
+          Welcome back
+        </h1>
 
         {googleError && (
           <p
@@ -118,40 +127,25 @@ function LoginForm() {
           </p>
         )}
 
-        <button
-          type="button"
+        <GoogleAuthButton
           disabled={loading || googleLoading}
-          onClick={() => {
+          loading={googleLoading}
+          onStart={() => {
             setError("");
             setGoogleLoading(true);
-            const returnTo = encodeURIComponent(window.location.origin);
-            window.open(
-              `${API_URL}/auth/google?returnTo=${returnTo}`,
-              "_self",
-            );
           }}
-          className="mt-7 flex w-full items-center justify-center gap-3 rounded-lg border border-border bg-surface px-4 py-3 text-sm font-medium text-foreground transition-colors hover:bg-surface-elevated focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-azure disabled:cursor-wait disabled:opacity-60"
+        />
+        <AuthDivider />
+
+        <form
+          className="space-y-5"
+          onSubmit={handleSubmit}
+          aria-busy={loading}
         >
-          <span
-            aria-hidden="true"
-            className="font-semibold text-brand-blue dark:text-brand-cyan"
-          >
-            G
-          </span>
-          {googleLoading ? "Connecting to Google…" : "Continue with Google"}
-        </button>
-
-        <div className="my-6 flex items-center gap-4" aria-hidden="true">
-          <span className="h-px flex-1 bg-border" />
-          <span className="text-xs text-muted">or</span>
-          <span className="h-px flex-1 bg-border" />
-        </div>
-
-        <form className="space-y-5" onSubmit={handleSubmit}>
           <label className="block text-sm font-medium">
             Email
             <input
-              className="mt-2 w-full rounded-lg border border-border bg-background px-3 py-2.5 text-foreground outline-none focus:border-brand-azure focus:ring-2 focus:ring-brand-azure/20"
+              className={AUTH_INPUT_CLASS_NAME}
               value={email}
               onChange={(event) => setEmail(event.target.value)}
               type="email"
@@ -163,7 +157,7 @@ function LoginForm() {
           <label className="block text-sm font-medium">
             Password
             <input
-              className="mt-2 w-full rounded-lg border border-border bg-background px-3 py-2.5 text-foreground outline-none focus:border-brand-azure focus:ring-2 focus:ring-brand-azure/20"
+              className={AUTH_INPUT_CLASS_NAME}
               value={password}
               onChange={(event) => setPassword(event.target.value)}
               type="password"
@@ -183,7 +177,7 @@ function LoginForm() {
           )}
 
           <button
-            className="w-full rounded-lg bg-brand-azure px-4 py-3 font-medium text-white transition-colors hover:bg-brand-blue focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-azure disabled:cursor-not-allowed disabled:opacity-60"
+            className={AUTH_PRIMARY_BUTTON_CLASS_NAME}
             type="submit"
             disabled={loading || googleLoading}
           >
@@ -201,7 +195,7 @@ function LoginForm() {
           </Link>
         </p>
       </section>
-    </main>
+    </AuthPageShell>
   );
 }
 
@@ -209,9 +203,11 @@ export default function LoginPage() {
   return (
     <Suspense
       fallback={
-        <main className="flex min-h-screen items-center justify-center bg-background text-muted">
-          <p className="text-sm">Loading...</p>
-        </main>
+        <AuthPageShell>
+          <p role="status" className="text-sm text-muted">
+            Loading sign-in…
+          </p>
+        </AuthPageShell>
       }
     >
       <LoginForm />

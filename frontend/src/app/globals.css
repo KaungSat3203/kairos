@@ -92,6 +92,21 @@ body {
   animation: skeleton-shimmer 1.8s ease-in-out infinite;
 }
 
+.landing-reveal {
+  animation: landing-reveal 180ms ease-out both;
+}
+
+@keyframes landing-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 @keyframes skeleton-shimmer {
   from {
     background-position: 100% 0;
@@ -105,5 +120,9 @@ body {
   .skeleton-shimmer {
     animation: none;
     background-image: none;
+  }
+
+  .landing-reveal {
+    animation: none;
   }
 }
