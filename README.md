@@ -247,7 +247,8 @@ Prisma provides a structured data-access layer between the NestJS application an
 
 Kairos uses separate deployment environments for the frontend, backend, and database.
 
-<img width="480" height="560" alt="image" src="https://github.com/user-attachments/assets/20447cdd-d9d5-4a0b-91a1-db9cb5bb3876" />
+<img width="2094" height="865" alt="image" src="https://github.com/user-attachments/assets/29dceb91-227a-478e-910e-d00417e11500" />
+
 
 
 | Service | Platform |
