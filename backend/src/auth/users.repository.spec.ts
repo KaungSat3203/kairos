@@ -60,6 +60,77 @@ describe('UsersRepository', () => {
     });
   });
 
+  it('creates a Google-only user and external identity atomically', async () => {
+    const user = {
+      id: 'user_google',
+      email: 'kai@example.com',
+      name: 'Kai',
+    };
+    const create = vi.fn().mockResolvedValue(user);
+    const prisma = {
+      user: { create },
+      $transaction: vi.fn(),
+    };
+    const repository = new UsersRepository(prisma as unknown as PrismaService);
+
+    prisma.$transaction.mockImplementation(
+      (operation: (transaction: typeof prisma) => unknown) => operation(prisma),
+    );
+
+    await expect(
+      repository.createGoogleAccount({
+        email: user.email,
+        name: user.name,
+        subject: 'google-subject',
+      }),
+    ).resolves.toBe(user);
+
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: {
+          email: user.email,
+          name: user.name,
+          passwordHash: null,
+          oauthIdentities: {
+            create: { provider: 'google', subject: 'google-subject' },
+          },
+        },
+      }),
+    );
+  });
+
+  it('links a Google identity transactionally and returns the safe user record', async () => {
+    const user = {
+      id: 'user_123',
+      email: 'kai@example.com',
+      name: 'Kai',
+    };
+    const create = vi.fn().mockResolvedValue({ user });
+    const transaction = {
+      oAuthIdentity: { create },
+    };
+    const prisma = {
+      $transaction: vi.fn(
+        (operation: (tx: typeof transaction) => unknown) =>
+          operation(transaction),
+      ),
+    };
+    const repository = new UsersRepository(prisma as unknown as PrismaService);
+
+    await expect(
+      repository.linkGoogleIdentity('user_123', 'google-subject'),
+    ).resolves.toBe(user);
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: {
+          provider: 'google',
+          subject: 'google-subject',
+          userId: 'user_123',
+        },
+      }),
+    );
+  });
+
   it("retrieves only the authenticated user's assistant context", async () => {
     const prisma = {
       user: {

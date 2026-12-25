@@ -7,6 +7,7 @@ configuration):
 
 ```bash
 cd backend
+npx prisma migrate deploy
 npm run start:dev
 ```
 
@@ -40,6 +41,24 @@ https://thekairos-keys.vercel.app,http://localhost:3001
 The frontend and API are on different sites, so the production refresh cookie
 uses `SameSite=None; Secure`. If `AUTH_COOKIE_SAME_SITE` is explicitly set in
 Render, set it to `none`. Redeploy the backend after changing these settings.
+
+## Google sign-in setup
+
+Configure an OAuth 2.0 **Web application** client in Google Cloud Console.
+Add these authorized redirect URIs:
+
+```text
+https://kairos-zizq.onrender.com/auth/google/callback
+http://localhost:3000/auth/google/callback
+```
+
+Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and the matching
+`GOOGLE_CALLBACK_URL` in Render and local `backend/.env`. Production should use
+the Render callback URL; local development should use the localhost callback.
+The backend `.env.example` contains placeholders only. The flow requests only
+`openid email profile`; Google access tokens are not retained.
+Apply the additive Google identity migration with `npx prisma migrate deploy`
+before serving the updated backend.
 
 ## Deploy on Vercel
 

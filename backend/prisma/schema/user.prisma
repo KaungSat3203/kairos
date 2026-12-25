@@ -31,7 +31,7 @@ enum AssistantWeekStart {
 model User {
   id                     String                 @id @default(cuid())
   email                  String                 @unique
-  passwordHash           String
+  passwordHash           String?
   name                   String
   aiName                 String                 @default("Kairos")
   timeZone               String                 @default("UTC")
@@ -47,5 +47,18 @@ model User {
   tasks                  Task[]
   conversations          Conversation[]
   refreshSessions        RefreshSession[]
+  oauthIdentities        OAuthIdentity[]
   events                 Event[]
+}
+
+model OAuthIdentity {
+  provider  String
+  subject   String
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@id([provider, subject])
+  @@unique([userId, provider])
+  @@index([userId])
 }

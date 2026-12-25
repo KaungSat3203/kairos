@@ -2,6 +2,10 @@ import { ForbiddenException } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { AuthController } from './auth.controller.js';
 import { AuthService } from './auth.service.js';
+import {
+  GoogleOAuthFlowError,
+  GoogleOAuthService,
+} from './google-oauth.service.js';
 
 describe('AuthController', () => {
   const originalFrontendUrl = process.env.FRONTEND_URL;
@@ -13,6 +17,16 @@ describe('AuthController', () => {
     logout: ReturnType<typeof vi.fn>;
     register: ReturnType<typeof vi.fn>;
     updateProfile: ReturnType<typeof vi.fn>;
+    loginWithGoogle: ReturnType<typeof vi.fn>;
+    findCurrentUser: ReturnType<typeof vi.fn>;
+  };
+  let googleOAuthService: {
+    begin: ReturnType<typeof vi.fn>;
+    safeReturnOrigin: ReturnType<typeof vi.fn>;
+    failureRedirectUrl: ReturnType<typeof vi.fn>;
+    returnOriginFromCookie: ReturnType<typeof vi.fn>;
+    complete: ReturnType<typeof vi.fn>;
+    successRedirectUrl: ReturnType<typeof vi.fn>;
   };
   let controller: AuthController;
 
@@ -25,8 +39,25 @@ describe('AuthController', () => {
       logout: vi.fn(),
       register: vi.fn(),
       updateProfile: vi.fn(),
+      loginWithGoogle: vi.fn(),
+      findCurrentUser: vi.fn(),
     };
-    controller = new AuthController(authService as unknown as AuthService);
+    googleOAuthService = {
+      begin: vi.fn(),
+      safeReturnOrigin: vi.fn().mockReturnValue('http://localhost:3001'),
+      failureRedirectUrl: vi
+        .fn()
+        .mockReturnValue('http://localhost:3001/login?google=error'),
+      returnOriginFromCookie: vi.fn().mockReturnValue('http://localhost:3001'),
+      complete: vi.fn(),
+      successRedirectUrl: vi
+        .fn()
+        .mockReturnValue('http://localhost:3001/login?google=success'),
+    };
+    controller = new AuthController(
+      authService as unknown as AuthService,
+      googleOAuthService as unknown as GoogleOAuthService,
+    );
   });
 
   afterAll(() => {
@@ -71,6 +102,105 @@ describe('AuthController', () => {
         expires: expiresAt,
       }),
     );
+  });
+
+  it('starts Google authorization with a short-lived HttpOnly state cookie', () => {
+    googleOAuthService.begin.mockReturnValue({
+      authorizationUrl: 'https://accounts.google.com/o/oauth2/v2/auth?...',
+      stateCookie: 'opaque-state',
+    });
+    const response = { cookie: vi.fn(), redirect: vi.fn() };
+
+    controller.google(
+      'http://localhost:3001',
+      response as unknown as Response,
+    );
+
+    expect(googleOAuthService.begin).toHaveBeenCalledWith(
+      'http://localhost:3001',
+    );
+    expect(response.cookie).toHaveBeenCalledWith(
+      'kairos_google_state',
+      'opaque-state',
+      expect.objectContaining({
+        httpOnly: true,
+        sameSite: 'lax',
+        path: '/auth/google',
+        maxAge: 300_000,
+      }),
+    );
+    expect(response.redirect).toHaveBeenCalledWith(
+      'https://accounts.google.com/o/oauth2/v2/auth?...',
+    );
+  });
+
+  it('sets the existing refresh cookie and redirects after a valid callback', async () => {
+    const identity = {
+      subject: 'google-subject',
+      email: 'kai@example.com',
+      emailVerified: true,
+      name: 'Kai',
+    };
+    googleOAuthService.complete.mockResolvedValue({
+      identity,
+      returnOrigin: 'http://localhost:3001',
+    });
+    authService.loginWithGoogle.mockResolvedValue({
+      refreshToken: 'refresh-token',
+      refreshTokenExpiresAt: new Date(Date.now() + 60_000),
+      user: { id: 'user_123' },
+    });
+    const response = {
+      clearCookie: vi.fn(),
+      cookie: vi.fn(),
+      redirect: vi.fn(),
+    };
+
+    await controller.googleCallback(
+      'authorization-code',
+      'state-value',
+      undefined,
+      {
+        headers: { cookie: 'kairos_google_state=state-cookie' },
+      } as Request,
+      response as unknown as Response,
+    );
+
+    expect(authService.loginWithGoogle).toHaveBeenCalledWith(identity);
+    expect(response.cookie).toHaveBeenCalledWith(
+      'kairos_refresh',
+      'refresh-token',
+      expect.objectContaining({ httpOnly: true, path: '/auth' }),
+    );
+    expect(response.redirect).toHaveBeenCalledWith(
+      'http://localhost:3001/login?google=success',
+    );
+  });
+
+  it('redirects cancelled Google consent without creating an account session', async () => {
+    googleOAuthService.complete.mockRejectedValue(
+      new GoogleOAuthFlowError('cancelled', 'http://localhost:3001'),
+    );
+    const response = {
+      clearCookie: vi.fn(),
+      cookie: vi.fn(),
+      redirect: vi.fn(),
+    };
+
+    await controller.googleCallback(
+      undefined,
+      'state-value',
+      'access_denied',
+      { headers: { cookie: 'kairos_google_state=state-cookie' } } as Request,
+      response as unknown as Response,
+    );
+
+    expect(authService.loginWithGoogle).not.toHaveBeenCalled();
+    expect(googleOAuthService.failureRedirectUrl).toHaveBeenCalledWith(
+      'http://localhost:3001',
+      'cancelled',
+    );
+    expect(response.cookie).not.toHaveBeenCalled();
   });
 
   it('uses a secure cross-site refresh cookie by default in production', async () => {

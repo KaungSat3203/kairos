@@ -17,6 +17,10 @@ describe('AuthService', () => {
   let usersRepository: {
     create: ReturnType<typeof vi.fn>;
     findByEmail: ReturnType<typeof vi.fn>;
+    findGoogleIdentity: ReturnType<typeof vi.fn>;
+    createGoogleAccount: ReturnType<typeof vi.fn>;
+    linkGoogleIdentity: ReturnType<typeof vi.fn>;
+    findSafeById: ReturnType<typeof vi.fn>;
     configureTimeZoneIfUnset: ReturnType<typeof vi.fn>;
     updateProfile: ReturnType<typeof vi.fn>;
   };
@@ -38,6 +42,10 @@ describe('AuthService', () => {
     usersRepository = {
       create: vi.fn(),
       findByEmail: vi.fn(),
+      findGoogleIdentity: vi.fn(),
+      createGoogleAccount: vi.fn(),
+      linkGoogleIdentity: vi.fn(),
+      findSafeById: vi.fn(),
       configureTimeZoneIfUnset: vi.fn(),
       updateProfile: vi.fn(),
     };
@@ -191,6 +199,207 @@ describe('AuthService', () => {
       }),
     );
     expect(usersRepository.findByEmail).toHaveBeenCalledWith('kai@example.com');
+  });
+
+  it('creates a Google-only user and stores a refresh session', async () => {
+    const googleUser = {
+      id: 'user_google',
+      email: 'kai@example.com',
+      name: 'Kai',
+      aiName: 'Kairos',
+      timeZone: 'UTC',
+      timeZoneConfigured: false,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+    usersRepository.findGoogleIdentity.mockResolvedValue(null);
+    usersRepository.findByEmail.mockResolvedValue(null);
+    usersRepository.createGoogleAccount.mockResolvedValue(googleUser);
+
+    const result = await service.loginWithGoogle({
+      subject: 'google-subject',
+      email: 'Kai@Example.com',
+      emailVerified: true,
+      name: 'Kai',
+    });
+
+    expect(usersRepository.createGoogleAccount).toHaveBeenCalledWith({
+      email: 'kai@example.com',
+      name: 'Kai',
+      subject: 'google-subject',
+    });
+    expect(refreshSessionsRepository.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: 'user_google',
+        tokenHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+      }),
+    );
+    expect(result).toMatchObject({
+      user: googleUser,
+      refreshToken: expect.stringMatching(
+        /^[0-9a-f-]{36}\.[A-Za-z0-9_-]{43}$/i,
+      ),
+    });
+  });
+
+  it('uses a bounded email-derived name when Google omits profile name', async () => {
+    usersRepository.findGoogleIdentity.mockResolvedValue(null);
+    usersRepository.findByEmail.mockResolvedValue(null);
+    usersRepository.createGoogleAccount.mockResolvedValue({
+      id: 'user_google',
+      email: 'kai@example.com',
+      name: 'kai',
+    });
+
+    await service.loginWithGoogle({
+      subject: 'google-subject',
+      email: 'kai@example.com',
+      emailVerified: true,
+      name: null,
+    });
+
+    expect(usersRepository.createGoogleAccount).toHaveBeenCalledWith({
+      email: 'kai@example.com',
+      name: 'kai',
+      subject: 'google-subject',
+    });
+  });
+
+  it('authenticates an existing Google subject without creating another identity', async () => {
+    const linkedUser = {
+      id: 'user_google',
+      email: 'kai@example.com',
+      name: 'Kai',
+    };
+    usersRepository.findGoogleIdentity.mockResolvedValue(linkedUser);
+
+    await expect(
+      service.loginWithGoogle({
+        subject: 'google-subject',
+        email: 'kai@example.com',
+        emailVerified: true,
+        name: 'Kai',
+      }),
+    ).resolves.toMatchObject({ user: linkedUser });
+
+    expect(usersRepository.findByEmail).not.toHaveBeenCalled();
+    expect(usersRepository.createGoogleAccount).not.toHaveBeenCalled();
+    expect(usersRepository.linkGoogleIdentity).not.toHaveBeenCalled();
+  });
+
+  it('links a verified matching Google email to the existing Kairos user', async () => {
+    const existingUser = {
+      id: 'user_password',
+      email: 'kai@example.com',
+      passwordHash: 'scrypt:stored',
+    };
+    const linkedUser = {
+      id: existingUser.id,
+      email: existingUser.email,
+      name: 'Kai',
+    };
+    usersRepository.findGoogleIdentity.mockResolvedValue(null);
+    usersRepository.findByEmail.mockResolvedValue(existingUser);
+    usersRepository.linkGoogleIdentity.mockResolvedValue(linkedUser);
+
+    await expect(
+      service.loginWithGoogle({
+        subject: 'google-subject',
+        email: 'KAI@example.com',
+        emailVerified: true,
+        name: 'Kai',
+      }),
+    ).resolves.toMatchObject({ user: linkedUser });
+
+    expect(usersRepository.linkGoogleIdentity).toHaveBeenCalledWith(
+      existingUser.id,
+      'google-subject',
+    );
+    expect(usersRepository.createGoogleAccount).not.toHaveBeenCalled();
+    expect(passwordService.hash).not.toHaveBeenCalled();
+  });
+
+  it('rejects an unverified or malformed Google identity', async () => {
+    await expect(
+      service.loginWithGoogle({
+        subject: 'google-subject',
+        email: 'kai@example.com',
+        emailVerified: false,
+        name: 'Kai',
+      }),
+    ).rejects.toThrow(UnauthorizedException);
+    await expect(
+      service.loginWithGoogle({
+        subject: 'google-subject',
+        email: 'not-an-email',
+        emailVerified: true,
+        name: 'Kai',
+      }),
+    ).rejects.toThrow(UnauthorizedException);
+    expect(usersRepository.findGoogleIdentity).not.toHaveBeenCalled();
+  });
+
+  it('resolves a duplicate registration race by reusing the linked Google identity', async () => {
+    const linkedUser = {
+      id: 'user_google',
+      email: 'kai@example.com',
+      name: 'Kai',
+    };
+    usersRepository.findGoogleIdentity
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(linkedUser);
+    usersRepository.findByEmail.mockResolvedValue(null);
+    usersRepository.createGoogleAccount.mockRejectedValue(
+      new Prisma.PrismaClientKnownRequestError('Unique constraint', {
+        code: 'P2002',
+        clientVersion: 'test',
+      }),
+    );
+
+    await expect(
+      service.loginWithGoogle({
+        subject: 'google-subject',
+        email: 'kai@example.com',
+        emailVerified: true,
+        name: 'Kai',
+      }),
+    ).resolves.toMatchObject({ user: linkedUser });
+    expect(usersRepository.createGoogleAccount).toHaveBeenCalledTimes(1);
+    expect(refreshSessionsRepository.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses the existing refresh rotation to issue access tokens after Google login', async () => {
+    const googleUser = {
+      id: 'user_google',
+      email: 'kai@example.com',
+      name: 'Kai',
+    };
+    usersRepository.findGoogleIdentity.mockResolvedValue(googleUser);
+    const login = await service.loginWithGoogle({
+      subject: 'google-subject',
+      email: 'kai@example.com',
+      emailVerified: true,
+      name: 'Kai',
+    });
+    const [{ id, tokenHash }] = refreshSessionsRepository.create.mock.calls[0];
+    const [, secret] = login.refreshToken.split('.');
+    refreshSessionsRepository.findById.mockResolvedValue({
+      id,
+      tokenHash,
+      expiresAt: new Date(Date.now() + 60_000),
+      user: googleUser,
+    });
+    refreshSessionsRepository.rotate.mockResolvedValue({ count: 1 });
+
+    await expect(service.refresh(login.refreshToken)).resolves.toMatchObject({
+      accessToken: 'signed-access-token',
+    });
+    expect(jwtService.sign).toHaveBeenCalledWith({
+      sub: googleUser.id,
+      email: googleUser.email,
+    });
+    expect(refreshSessionsRepository.rotate).toHaveBeenCalled();
+    expect(secret).toBeTruthy();
   });
 
   it('sets the device zone on login', async () => {
@@ -361,6 +570,35 @@ describe('AuthService', () => {
         password: 'wrong-password',
       }),
     ).rejects.toThrow(UnauthorizedException);
+  });
+
+  it('does not allow password login for a Google-only user', async () => {
+    usersRepository.findByEmail.mockResolvedValue({
+      id: 'user_google',
+      email: 'kai@example.com',
+      name: 'Kai',
+      passwordHash: null,
+    });
+
+    await expect(
+      service.login({
+        email: 'kai@example.com',
+        password: 'any-password',
+      }),
+    ).rejects.toThrow(UnauthorizedException);
+    expect(passwordService.verify).not.toHaveBeenCalled();
+  });
+
+  it('returns only the safe profile for the authenticated user', async () => {
+    const user = {
+      id: 'user_123',
+      email: 'kai@example.com',
+      name: 'Kai',
+    };
+    usersRepository.findSafeById.mockResolvedValue(user);
+
+    await expect(service.findCurrentUser(user.id)).resolves.toBe(user);
+    expect(usersRepository.findSafeById).toHaveBeenCalledWith(user.id);
   });
 
   it('updates and returns the authenticated user profile', async () => {

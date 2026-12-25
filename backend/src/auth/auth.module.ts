@@ -7,6 +7,7 @@ import { UsersRepository } from './users.repository.js';
 import { JwtService } from './jwt.service.js';
 import { JwtAuthGuard } from './jwt-auth.guard.js';
 import { RefreshSessionsRepository } from './refresh-sessions.repository.js';
+import { GoogleOAuthService } from './google-oauth.service.js';
 
 @Module({
   imports: [PrismaModule],
@@ -18,6 +19,7 @@ import { RefreshSessionsRepository } from './refresh-sessions.repository.js';
     JwtService,
     JwtAuthGuard,
     RefreshSessionsRepository,
+    GoogleOAuthService,
   ],
   exports: [PasswordService, JwtService, JwtAuthGuard, UsersRepository],
 })

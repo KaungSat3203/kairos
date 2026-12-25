@@ -76,6 +76,7 @@ export class AuthService {
 
     if (
       !user ||
+      !user.passwordHash ||
       !(await this.passwordService.verify(data.password, user.passwordHash))
     ) {
       throw new UnauthorizedException('Invalid email or password');
@@ -129,6 +130,66 @@ export class AuthService {
         updatedAt: user.updatedAt,
       },
     };
+  }
+
+  async loginWithGoogle(identity: {
+    subject: string;
+    email: string;
+    emailVerified: boolean;
+    name: string | null;
+  }) {
+    if (
+      identity.emailVerified !== true ||
+      !identity.subject.trim() ||
+      identity.subject.length > 255 ||
+      identity.email.trim().length > 320 ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(identity.email.trim())
+    ) {
+      throw new UnauthorizedException('Invalid Google identity');
+    }
+
+    const email = identity.email.trim().toLowerCase();
+    const fallbackName = email.slice(0, email.indexOf('@')).slice(0, 100);
+    const candidateName = identity.name?.trim();
+    const name =
+      candidateName && candidateName.length <= 100
+        ? candidateName
+        : fallbackName;
+    let user = await this.usersRepository.findGoogleIdentity(identity.subject);
+
+    if (!user) {
+      const existingUser = await this.usersRepository.findByEmail(email);
+      if (existingUser) {
+        user = await this.linkGoogleIdentity(existingUser.id, identity.subject);
+      } else {
+        try {
+          user = await this.usersRepository.createGoogleAccount({
+            email,
+            name,
+            subject: identity.subject,
+          });
+        } catch (error) {
+          if (!this.isUniqueConstraintViolation(error)) throw error;
+          user = await this.resolveGoogleIdentityRace(
+            email,
+            identity.subject,
+          );
+        }
+      }
+    }
+
+    const refresh = await this.createRefreshSession(user.id);
+    return {
+      refreshToken: refresh.token,
+      refreshTokenExpiresAt: refresh.expiresAt,
+      user,
+    };
+  }
+
+  async findCurrentUser(userId: string) {
+    const user = await this.usersRepository.findSafeById(userId);
+    if (!user) throw new NotFoundException('User not found');
+    return user;
   }
 
   async refresh(refreshToken: string) {
@@ -263,6 +324,38 @@ export class AuthService {
       expiresAt,
     });
     return { token: `${id}.${secret}`, expiresAt };
+  }
+
+  private async linkGoogleIdentity(userId: string, subject: string) {
+    try {
+      return await this.usersRepository.linkGoogleIdentity(userId, subject);
+    } catch (error) {
+      if (!this.isUniqueConstraintViolation(error)) throw error;
+      const linkedUser = await this.usersRepository.findGoogleIdentity(subject);
+      if (linkedUser) return linkedUser;
+      throw new ConflictException(
+        'This account is already linked to a different Google account',
+      );
+    }
+  }
+
+  private async resolveGoogleIdentityRace(email: string, subject: string) {
+    const linkedUser = await this.usersRepository.findGoogleIdentity(subject);
+    if (linkedUser) return linkedUser;
+
+    const matchingUser = await this.usersRepository.findByEmail(email);
+    if (matchingUser) {
+      return this.linkGoogleIdentity(matchingUser.id, subject);
+    }
+
+    throw new ConflictException('Google account could not be linked');
+  }
+
+  private isUniqueConstraintViolation(error: unknown) {
+    return (
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      error.code === 'P2002'
+    );
   }
 
   private refreshExpiry() {

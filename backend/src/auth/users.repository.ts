@@ -9,13 +9,30 @@ import type {
   WeekStart,
 } from './profile-preferences.js';
 
+const safeUserSelect = {
+  id: true,
+  email: true,
+  name: true,
+  aiName: true,
+  timeZone: true,
+  timeZoneConfigured: true,
+  assistantPersonality: true,
+  assistantResponseStyle: true,
+  assistantLanguage: true,
+  timeFormat: true,
+  dateFormat: true,
+  weekStartsOn: true,
+  createdAt: true,
+  updatedAt: true,
+} as const;
+
 @Injectable()
 export class UsersRepository {
   constructor(private readonly prisma: PrismaService) {}
 
   async create(data: {
     email: string;
-    passwordHash: string;
+    passwordHash: string | null;
     name: string;
     timeZone?: string;
     timeZoneConfigured?: boolean;
@@ -61,6 +78,49 @@ export class UsersRepository {
         createdAt: true,
         updatedAt: true,
       },
+    });
+  }
+
+  async findSafeById(id: string) {
+    return this.prisma.user.findUnique({
+      where: { id },
+      select: safeUserSelect,
+    });
+  }
+
+  async findGoogleIdentity(subject: string) {
+    const identity = await this.prisma.oAuthIdentity.findUnique({
+      where: { provider_subject: { provider: 'google', subject } },
+      select: { user: { select: safeUserSelect } },
+    });
+    return identity?.user ?? null;
+  }
+
+  createGoogleAccount(data: {
+    email: string;
+    name: string;
+    subject: string;
+  }) {
+    return this.prisma.user.create({
+      data: {
+        email: data.email,
+        name: data.name,
+        passwordHash: null,
+        oauthIdentities: {
+          create: { provider: 'google', subject: data.subject },
+        },
+      },
+      select: safeUserSelect,
+    });
+  }
+
+  linkGoogleIdentity(userId: string, subject: string) {
+    return this.prisma.$transaction(async (transaction) => {
+      const identity = await transaction.oAuthIdentity.create({
+        data: { provider: 'google', subject, userId },
+        select: { user: { select: safeUserSelect } },
+      });
+      return identity.user;
     });
   }
 
