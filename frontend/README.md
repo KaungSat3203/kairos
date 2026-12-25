@@ -1,33 +1,45 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Kairos frontend
 
-## Getting Started
+## Local development
 
-First, run the development server:
+Start the backend (using the backend's ignored `.env` for database and auth
+configuration):
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+cd backend
+npm run start:dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+In another terminal, start the frontend:
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```bash
+cd frontend
+npm run dev
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+The frontend is served at [http://localhost:3001](http://localhost:3001) and
+uses the local API at `http://localhost:3000` by default. Set
+`NEXT_PUBLIC_API_URL=https://kairos-zizq.onrender.com` in `frontend/.env.local`
+to run the local frontend against the deployed API instead.
 
-## Learn More
+## Production
 
-To learn more about Next.js, take a look at the following resources:
+The production frontend defaults to
+`https://kairos-zizq.onrender.com` for its API. To override it, set
+`NEXT_PUBLIC_API_URL` in the Vercel project's environment variables and
+redeploy.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+The backend allows the production frontend and local development origin by
+default. If setting `FRONTEND_URL` on Render, provide both as a
+comma-separated list:
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+```text
+https://thekairos-keys.vercel.app,http://localhost:3001
+```
+
+The frontend and API are on different sites, so the production refresh cookie
+uses `SameSite=None; Secure`. If `AUTH_COOKIE_SAME_SITE` is explicitly set in
+Render, set it to `none`. Redeploy the backend after changing these settings.
 
 ## Deploy on Vercel
 

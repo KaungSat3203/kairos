@@ -18,6 +18,7 @@ import { UpdateProfileDto } from './dto/update-profile.dto.js';
 import { JwtAuthGuard } from './jwt-auth.guard.js';
 import { CurrentUser } from './current-user.decorator.js';
 import type { AccessTokenPayload } from './jwt.service.js';
+import { isAllowedFrontendOrigin } from '../frontend-origins.js';
 
 const REFRESH_COOKIE_NAME = 'kairos_refresh';
 
@@ -101,7 +102,10 @@ export class AuthController {
 
   private refreshCookieOptions() {
     let sameSite: 'lax' | 'strict' | 'none';
-    switch (process.env.AUTH_COOKIE_SAME_SITE ?? 'lax') {
+    const configuredSameSite =
+      process.env.AUTH_COOKIE_SAME_SITE ??
+      (process.env.NODE_ENV === 'production' ? 'none' : 'lax');
+    switch (configuredSameSite) {
       case 'lax':
         sameSite = 'lax';
         break;
@@ -135,15 +139,7 @@ export class AuthController {
     const origin = request.headers.origin;
     if (!origin) return;
 
-    const allowedOrigin = process.env.FRONTEND_URL ?? 'http://localhost:3001';
-    let isAllowedOrigin = false;
-    try {
-      isAllowedOrigin =
-        new URL(origin).origin === new URL(allowedOrigin).origin;
-    } catch {
-      isAllowedOrigin = false;
-    }
-    if (!isAllowedOrigin) {
+    if (!isAllowedFrontendOrigin(origin)) {
       throw new ForbiddenException('Origin not allowed');
     }
   }

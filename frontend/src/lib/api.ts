@@ -1,7 +1,10 @@
 import { clearAuth, getAccessToken, storeAccessToken } from "@/lib/auth";
 
 export const API_URL =
-  process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3000";
+  process.env.NEXT_PUBLIC_API_URL ??
+  (process.env.NODE_ENV === "production"
+    ? "https://kairos-zizq.onrender.com"
+    : "http://localhost:3000");
 
 let refreshInFlight: Promise<string | null> | null = null;
 

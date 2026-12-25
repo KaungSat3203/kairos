@@ -6,6 +6,7 @@ import { AuthService } from './auth.service.js';
 describe('AuthController', () => {
   const originalFrontendUrl = process.env.FRONTEND_URL;
   const originalSameSite = process.env.AUTH_COOKIE_SAME_SITE;
+  const originalNodeEnv = process.env.NODE_ENV;
   let authService: {
     login: ReturnType<typeof vi.fn>;
     refresh: ReturnType<typeof vi.fn>;
@@ -36,6 +37,8 @@ describe('AuthController', () => {
     } else {
       process.env.AUTH_COOKIE_SAME_SITE = originalSameSite;
     }
+    if (originalNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = originalNodeEnv;
   });
 
   it('sets the refresh token as an HttpOnly cookie and omits it from JSON', async () => {
@@ -67,6 +70,29 @@ describe('AuthController', () => {
         path: '/auth',
         expires: expiresAt,
       }),
+    );
+  });
+
+  it('uses a secure cross-site refresh cookie by default in production', async () => {
+    process.env.NODE_ENV = 'production';
+    delete process.env.AUTH_COOKIE_SAME_SITE;
+    authService.login.mockResolvedValue({
+      accessToken: 'access-token',
+      refreshToken: 'refresh-token',
+      refreshTokenExpiresAt: new Date(Date.now() + 60_000),
+      user: { id: 'user_123', email: 'kai@example.com', name: 'Kai' },
+    });
+    const response = { cookie: vi.fn() };
+
+    await controller.login(
+      { email: 'kai@example.com', password: 'pass' },
+      response as unknown as Response,
+    );
+
+    expect(response.cookie).toHaveBeenCalledWith(
+      'kairos_refresh',
+      'refresh-token',
+      expect.objectContaining({ secure: true, sameSite: 'none' }),
     );
   });
 
