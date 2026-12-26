@@ -9,6 +9,7 @@ import {
   dateToLocalDateTime,
   nextCalendarDate,
 } from '../events/time-zone.js';
+import { TasksService } from '../tasks/tasks.service.js';
 
 type EventDayStatus = 'upcoming' | 'in-progress' | 'past';
 
@@ -22,7 +23,10 @@ type UpcomingItem =
 
 @Injectable()
 export class DashboardService {
-  constructor(private readonly plannedService: PlannedService) {}
+  constructor(
+    private readonly plannedService: PlannedService,
+    private readonly tasksService: TasksService,
+  ) {}
 
   async findOverview(userId: string, now = new Date()) {
     const planned = await this.plannedService.findAll(userId);
@@ -30,15 +34,18 @@ export class DashboardService {
     const tomorrow = nextCalendarDate(today);
     const startOfDay = dateAtLocalMidnight(today, planned.timeZone);
     const endOfDay = dateAtLocalMidnight(tomorrow, planned.timeZone);
+    const dueTodayTasks = await this.tasksService.findDueInRange(
+      userId,
+      today,
+      today,
+    );
     const tasks = planned.items.filter(
       (item): item is PlannedTaskItem => item.type === 'task',
     );
     const events = planned.items.filter(
       (item): item is PlannedEventItem => item.type === 'event',
     );
-    const dueToday = tasks.filter(
-      (task) => task.dueDate === today && !task.isOverdue,
-    );
+    const dueToday = dueTodayTasks.filter((task) => !task.isOverdue);
     const completedTasksDueToday = dueToday.filter(
       (task) => task.completed,
     ).length;

@@ -15,6 +15,7 @@ import TaskFormFields, {
 } from "@/components/task-form-fields";
 import {
   dashboardOverviewQueryKey,
+  dashboardOverviewQueryPrefix,
   dashboardToday,
   type DashboardEvent,
   type DashboardOverview,
@@ -150,7 +151,9 @@ export default function DailyDashboard({
 
   const refreshOverview = async () => {
     await Promise.all([
-      queryClient.invalidateQueries({ queryKey }),
+      queryClient.invalidateQueries({
+        queryKey: dashboardOverviewQueryPrefix(user.id),
+      }),
       queryClient.invalidateQueries({ queryKey: plannedQueryKey(user.id) }),
     ]);
   };

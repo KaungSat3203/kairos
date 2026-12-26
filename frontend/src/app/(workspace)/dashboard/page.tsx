@@ -222,12 +222,14 @@ export default function DashboardPage() {
       });
       if (!task.completed) notifyTaskCompleted(task);
       if (user) {
-        void queryClient.invalidateQueries({
-          queryKey: plannedQueryKey(user.id),
-        });
-        void queryClient.invalidateQueries({
-          queryKey: dashboardOverviewQueryPrefix(user.id),
-        });
+        await Promise.all([
+          queryClient.invalidateQueries({
+            queryKey: plannedQueryKey(user.id),
+          }),
+          queryClient.invalidateQueries({
+            queryKey: dashboardOverviewQueryPrefix(user.id),
+          }),
+        ]);
       }
       await loadTasks();
     } catch (requestError) {
@@ -248,12 +250,14 @@ export default function DashboardPage() {
     try {
       await apiRequest<null>(`/tasks/${task.id}`, { method: "DELETE" });
       if (user) {
-        void queryClient.invalidateQueries({
-          queryKey: plannedQueryKey(user.id),
-        });
-        void queryClient.invalidateQueries({
-          queryKey: dashboardOverviewQueryPrefix(user.id),
-        });
+        await Promise.all([
+          queryClient.invalidateQueries({
+            queryKey: plannedQueryKey(user.id),
+          }),
+          queryClient.invalidateQueries({
+            queryKey: dashboardOverviewQueryPrefix(user.id),
+          }),
+        ]);
       }
       await loadTasks();
     } catch (requestError) {
@@ -280,12 +284,14 @@ export default function DashboardPage() {
       current.map((item) => (item.id === task.id ? updated : item)),
     );
     if (user) {
-      void queryClient.invalidateQueries({
-        queryKey: plannedQueryKey(user.id),
-      });
-      void queryClient.invalidateQueries({
-        queryKey: dashboardOverviewQueryPrefix(user.id),
-      });
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: plannedQueryKey(user.id),
+        }),
+        queryClient.invalidateQueries({
+          queryKey: dashboardOverviewQueryPrefix(user.id),
+        }),
+      ]);
     }
   }
 

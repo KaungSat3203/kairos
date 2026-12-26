@@ -57,7 +57,6 @@ describe('DashboardService', () => {
         timeZone: 'America/New_York',
         items: [
           task('overdue', '2026-03-07', false, 'low', true),
-          task('completed-today', '2026-03-08', true, 'high'),
           task('open-today', '2026-03-08', false, 'medium'),
           task('future-high', '2026-03-12', false, 'high'),
           event(
@@ -81,7 +80,16 @@ describe('DashboardService', () => {
         ] satisfies PlannedItem[],
       }),
     };
-    const service = new DashboardService(plannedService as never);
+    const tasksService = {
+      findDueInRange: vi.fn().mockResolvedValue([
+        task('completed-today', '2026-03-08', true, 'high'),
+        task('open-today', '2026-03-08', false, 'medium'),
+      ]),
+    };
+    const service = new DashboardService(
+      plannedService as never,
+      tasksService as never,
+    );
 
     const result = await service.findOverview(
       'user_123',
@@ -89,6 +97,11 @@ describe('DashboardService', () => {
     );
 
     expect(plannedService.findAll).toHaveBeenCalledWith('user_123');
+    expect(tasksService.findDueInRange).toHaveBeenCalledWith(
+      'user_123',
+      '2026-03-08',
+      '2026-03-08',
+    );
     expect(result.date).toBe('2026-03-08');
     expect(result.summary).toEqual({
       tasksDueToday: 2,
@@ -126,7 +139,11 @@ describe('DashboardService', () => {
     const plannedService = {
       findAll: vi.fn().mockResolvedValue({ timeZone: 'UTC', items: [] }),
     };
-    const service = new DashboardService(plannedService as never);
+    const tasksService = { findDueInRange: vi.fn().mockResolvedValue([]) };
+    const service = new DashboardService(
+      plannedService as never,
+      tasksService as never,
+    );
 
     const result = await service.findOverview(
       'user_123',
@@ -160,7 +177,11 @@ describe('DashboardService', () => {
         ] satisfies PlannedItem[],
       }),
     };
-    const service = new DashboardService(plannedService as never);
+    const tasksService = { findDueInRange: vi.fn().mockResolvedValue([]) };
+    const service = new DashboardService(
+      plannedService as never,
+      tasksService as never,
+    );
 
     const result = await service.findOverview(
       'user_123',
