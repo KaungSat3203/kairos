@@ -159,13 +159,14 @@ describe('PlannedService', () => {
     ]);
     expect(tasksService.findCompletedForPlanned).toHaveBeenCalledWith(
       'user_123',
-      { skip: 20, take: 10 },
+      { skip: 10, take: 5 },
     );
     expect(eventsService.findActivityForPlanned).toHaveBeenCalledWith(
       'user_123',
       now,
-      { skip: 20, take: 10 },
+      { skip: 10, take: 5 },
     );
+    expect(result.activity.pageSize).toBe(5);
   });
 
   it('retains event outcomes in activity without changing their status', async () => {

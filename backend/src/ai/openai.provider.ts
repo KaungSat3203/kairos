@@ -27,9 +27,17 @@ export type AssistantPreferences = {
   dateFormat: 'month_day_year' | 'day_month_year' | 'year_month_day';
 };
 
+type ToolFailureForReply = {
+  code: string;
+  message: string;
+  details?: unknown;
+};
+
 const KAIROS_INSTRUCTIONS = `You are a concise personal productivity assistant. Treat supplied messages as one continuous conversation and use relevant earlier details to answer follow-up questions. Do not ask the user to repeat information already present in the conversation.
 
 Recognize the user's intent from context: translation, summarization, follow-up questions, task management, research, or general conversation. Answer the request directly. Use task tools only for clear task-management requests and only for the authenticated user's data. Never claim to have performed an action unless its tool result confirms it.
+
+Never reveal database IDs, internal identifiers, or tool implementation details. Refer to tasks and events by their titles and useful dates/times. If a tool result has success=false, treat the operation as not completed, explain the returned error naturally, and never claim success. For task deletion, the backend requires a separate explicit confirmation of the exact selected task; do not treat a generated approved argument as confirmation.
 
 For translation, translate rather than summarize. Preserve the source meaning, names, numbers, dates, formatting, and tone. Follow an explicitly requested style: natural, formal, or literal; if no style is requested, prefer a fluent natural translation. Resolve references such as "translate the previous paragraph" using the supplied conversation. For English-to-Burmese translation, use idiomatic, natural Burmese phrasing rather than word-for-word English structure while preserving meaning and details. Ask briefly for the target language only when it cannot be inferred from the request or conversation.
 
@@ -118,6 +126,7 @@ When a scheduling tool returns SCHEDULE_CONFLICT, explain the conflicting event(
       );
 
       let scheduleConflictEncountered = false;
+      let toolFailure: ToolFailureForReply | null = null;
       for (let turn = 0; turn < 4; turn += 1) {
         const functionCalls = (response.output ?? []).filter(
           (item) => item.type === 'function_call',
@@ -137,26 +146,64 @@ When a scheduling tool returns SCHEDULE_CONFLICT, explain the conflicting event(
             scheduleConflictEncountered &&
             this.isEventMutationTool(call.name)
           ) {
+            toolFailure ??= {
+              code: 'CONFIRMATION_REQUIRED',
+              message:
+                'A scheduling conflict must be presented to the user. Wait for the user to explicitly choose an action before modifying events.',
+            };
             outputs.push({
               type: 'function_call_output' as const,
               call_id: call.call_id,
               output: JSON.stringify({
                 success: false,
-                code: 'CONFIRMATION_REQUIRED',
-                message:
-                  'A scheduling conflict must be presented to the user. Wait for the user to explicitly choose an action before modifying events.',
+                error: {
+                  code: 'CONFIRMATION_REQUIRED',
+                  message:
+                    'A scheduling conflict must be presented to the user. Wait for the user to explicitly choose an action before modifying events.',
+                },
               }),
             });
             continue;
           }
           try {
             const result = await executeTool(call.name, call.arguments);
+            const resultCode =
+              result && typeof result === 'object'
+                ? 'error' in result &&
+                  result.error &&
+                  typeof result.error === 'object' &&
+                  'code' in result.error
+                  ? result.error.code
+                  : 'code' in result
+                    ? result.code
+                    : undefined
+                : undefined;
             if (
               result &&
               typeof result === 'object' &&
-              'code' in result &&
-              result.code === 'SCHEDULE_CONFLICT'
+              'success' in result &&
+              result.success === false &&
+              'error' in result &&
+              result.error &&
+              typeof result.error === 'object' &&
+              'code' in result.error &&
+              typeof result.error.code === 'string'
             ) {
+              const error = result.error as {
+                code: string;
+                message?: unknown;
+                details?: unknown;
+              };
+              toolFailure ??= {
+                code: error.code,
+                message:
+                  typeof error.message === 'string'
+                    ? error.message
+                    : 'The requested action could not be completed.',
+                details: error.details,
+              };
+            }
+            if (resultCode === 'SCHEDULE_CONFLICT') {
               scheduleConflictEncountered = true;
             }
             outputs.push({
@@ -164,15 +211,20 @@ When a scheduling tool returns SCHEDULE_CONFLICT, explain the conflicting event(
               call_id: call.call_id,
               output: JSON.stringify(result),
             });
-          } catch (error) {
+          } catch {
+            toolFailure ??= {
+              code: 'INTERNAL_ERROR',
+              message: 'The requested action could not be completed.',
+            };
             outputs.push({
               type: 'function_call_output' as const,
               call_id: call.call_id,
               output: JSON.stringify({
-                error:
-                  error instanceof Error
-                    ? error.message
-                    : 'Tool execution failed',
+                success: false,
+                error: {
+                  code: 'INTERNAL_ERROR',
+                  message: 'The requested action could not be completed.',
+                },
               }),
             });
           }
@@ -212,6 +264,10 @@ When a scheduling tool returns SCHEDULE_CONFLICT, explain the conflicting event(
         );
       }
 
+      if (toolFailure) {
+        return { reply: this.toolFailureReply(toolFailure) };
+      }
+
       const reply = response.output_text?.trim();
       if (!reply) {
         throw new BadGatewayException('AI provider returned an empty response');
@@ -245,5 +301,50 @@ When a scheduling tool returns SCHEDULE_CONFLICT, explain the conflicting event(
       name === 'update_event' ||
       name === 'cancel_event'
     );
+  }
+
+  private toolFailureReply(failure: ToolFailureForReply) {
+    if (failure.code === 'CONFIRMATION_REQUIRED') {
+      const details =
+        failure.details && typeof failure.details === 'object'
+          ? failure.details
+          : null;
+      const title =
+        details && 'title' in details && typeof details.title === 'string'
+          ? details.title
+          : null;
+      if (title) {
+        return `Would you like me to delete “${title}”? Please confirm before I remove it.`;
+      }
+    }
+    if (failure.code === 'AMBIGUOUS_TASK') {
+      const details =
+        failure.details && typeof failure.details === 'object'
+          ? failure.details
+          : null;
+      const matches =
+        details && 'matches' in details && Array.isArray(details.matches)
+          ? details.matches
+              .map((item) =>
+                item &&
+                typeof item === 'object' &&
+                'title' in item &&
+                typeof item.title === 'string'
+                  ? `“${item.title}”`
+                  : null,
+              )
+              .filter((title): title is string => title !== null)
+          : [];
+      if (matches.length > 0) {
+        return `I found multiple tasks that could match: ${matches.join(', ')}. Which one do you mean?`;
+      }
+    }
+    if (failure.code === 'SCHEDULE_CONFLICT') {
+      return `I couldn't schedule that event. ${failure.message}`;
+    }
+    if (failure.code === 'INTERNAL_ERROR') {
+      return 'I could not complete that action because of an internal error. No success was recorded.';
+    }
+    return failure.message;
   }
 }

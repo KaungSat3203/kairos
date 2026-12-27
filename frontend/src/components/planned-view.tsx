@@ -60,9 +60,11 @@ type PlannedItem = PlannedTask | PlannedEvent;
 type PlannedActivity = {
   completedTasks: PlannedTask[];
   recentCompletedTasks: PlannedTask[];
+  olderCompletedTasks: PlannedTask[];
   pastEvents: PlannedEvent[];
   historyPage: number;
   pageSize: number;
+  hasMoreCompletedTasks: boolean;
   hasMorePastEvents: boolean;
 };
 type PlannedResponse = {
@@ -220,9 +222,14 @@ export default function PlannedView({
         )?.activity,
     ),
   ].filter((page): page is PlannedActivity => Boolean(page));
-  const recentlyCompleted = activityPages.flatMap(
-    (page) => page.recentCompletedTasks,
-  );
+  const recentlyCompleted = data?.activity.recentCompletedTasks ?? [];
+  const olderCompleted =
+    historyPage === 0
+      ? []
+      : [
+          ...(data?.activity.olderCompletedTasks ?? []),
+          ...activityPages.slice(1).flatMap((page) => page.completedTasks),
+        ];
   const pastEvents = activityPages.flatMap((page) => page.pastEvents);
   const latestActivityPage = activityPages.at(-1);
   const queryError =
@@ -312,6 +319,9 @@ export default function PlannedView({
             (item) => item.id !== task.id,
           ),
         ],
+        olderCompletedTasks: current.activity.olderCompletedTasks.filter(
+          (item) => item.id !== task.id,
+        ),
       },
     }));
     try {
@@ -345,6 +355,9 @@ export default function PlannedView({
                     completedAt: completed.completedAt ?? optimisticCompletedAt,
                   }
                 : item,
+          ),
+          olderCompletedTasks: current.activity.olderCompletedTasks.filter(
+            (item) => item.id !== task.id,
           ),
         },
       }));
@@ -406,6 +419,9 @@ export default function PlannedView({
           recentCompletedTasks: current.activity.recentCompletedTasks.map(
             (existing) => (existing.id === task.id ? item : existing),
           ),
+          olderCompletedTasks: current.activity.olderCompletedTasks.map(
+            (existing) => (existing.id === task.id ? item : existing),
+          ),
         },
       }));
       await Promise.all([
@@ -451,6 +467,9 @@ export default function PlannedView({
           recentCompletedTasks: current.activity.recentCompletedTasks.filter(
             (existing) => existing.id !== task.id,
           ),
+          olderCompletedTasks: current.activity.olderCompletedTasks.filter(
+            (existing) => existing.id !== task.id,
+          ),
         },
       }));
       await Promise.all([
@@ -484,6 +503,9 @@ export default function PlannedView({
             (existing) => existing.id !== task.id,
           ),
           recentCompletedTasks: current.activity.recentCompletedTasks.filter(
+            (existing) => existing.id !== task.id,
+          ),
+          olderCompletedTasks: current.activity.olderCompletedTasks.filter(
             (existing) => existing.id !== task.id,
           ),
         },
@@ -1031,6 +1053,69 @@ export default function PlannedView({
               )}
             </section>
 
+            {historyPage > 0 && olderCompleted.length > 0 && (
+              <section aria-labelledby="earlier-completed-heading">
+                <h3
+                  id="earlier-completed-heading"
+                  className="mb-2 text-sm font-semibold text-secondary"
+                >
+                  Earlier completed
+                </h3>
+                <ul className="divide-y divide-border border-y border-border">
+                  {olderCompleted.map((task) => (
+                    <li key={task.id} className="flex items-center gap-3 py-3">
+                      <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-success/10 text-xs text-success">
+                        ✓
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-medium">
+                          {task.title}
+                        </span>
+                        <span className="mt-1 block text-xs text-muted">
+                          {task.completedAt
+                            ? `Completed ${formatDateInTimezone(
+                                task.completedAt,
+                                timeZone,
+                                {
+                                  month: "short",
+                                  day: "numeric",
+                                  year: "numeric",
+                                },
+                                user.dateFormat,
+                              )}`
+                            : "Completed"}
+                        </span>
+                      </span>
+                      <div
+                        role="group"
+                        aria-label={`Actions for completed task ${task.title}`}
+                        className="flex shrink-0 items-center gap-0.5"
+                      >
+                        <TaskActionButton
+                          action="reopen"
+                          label={`Reopen ${task.title}`}
+                          disabled={savingAction}
+                          onClick={() => void reopenTask(task)}
+                        />
+                        <TaskActionButton
+                          action="edit"
+                          label={`Edit ${task.title}`}
+                          disabled={savingAction}
+                          onClick={() => setEditingTask(task)}
+                        />
+                        <TaskActionButton
+                          action="delete"
+                          label={`Delete ${task.title}`}
+                          disabled={savingAction}
+                          onClick={() => void deleteTask(task)}
+                        />
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
             <section aria-labelledby="past-events-heading">
               <h3
                 id="past-events-heading"
@@ -1126,7 +1211,10 @@ export default function PlannedView({
                   ))}
                 </ul>
               )}
-              {latestActivityPage?.hasMorePastEvents && (
+              {(latestActivityPage?.hasMoreCompletedTasks ||
+                latestActivityPage?.hasMorePastEvents ||
+                (historyPage === 0 &&
+                  (data?.activity.olderCompletedTasks.length ?? 0) > 0)) && (
                 <button
                   type="button"
                   disabled={history.isFetching}

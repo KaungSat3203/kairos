@@ -553,7 +553,7 @@ export default function DailyDashboard({
 
       {dialog && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/30 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/40 p-4 backdrop-blur-[2px]"
           onMouseDown={(event) => {
             if (event.target === event.currentTarget && !saving)
               setDialog(null);
@@ -563,42 +563,65 @@ export default function DailyDashboard({
             role="dialog"
             aria-modal="true"
             aria-labelledby="quick-create-title"
-            className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl border border-border bg-surface p-5 shadow-lg sm:p-6"
+            aria-describedby="quick-create-description"
+            className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-border bg-surface-elevated p-6 shadow-xl sm:p-7"
           >
-            <div className="mb-5 flex items-start justify-between gap-4">
-              <div>
-                <p className="text-xs font-semibold text-brand-blue dark:text-brand-cyan">
-                  Quick action
-                </p>
-                <h2
-                  id="quick-create-title"
-                  className="mt-1 text-lg font-semibold"
-                >
-                  {dialog === "task" ? "Add a task" : "Schedule an event"}
-                </h2>
+            <div className="flex items-start justify-between gap-4 border-b border-border pb-5">
+              <div className="flex min-w-0 items-start gap-3">
+                <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-brand-azure/10 text-brand-blue dark:text-brand-cyan">
+                  <DashboardIcon
+                    name={dialog === "task" ? "plus" : "calendar"}
+                    className="size-[18px]"
+                  />
+                </span>
+                <div className="min-w-0">
+                  <h2 id="quick-create-title" className="text-lg font-semibold">
+                    {dialog === "task" ? "Add a task" : "Schedule an event"}
+                  </h2>
+                  <p
+                    id="quick-create-description"
+                    className="mt-1 text-sm leading-5 text-secondary"
+                  >
+                    {dialog === "task"
+                      ? "Capture something you want to get done."
+                      : "Add a time to your schedule."}
+                  </p>
+                </div>
               </div>
               <button
                 type="button"
                 onClick={() => setDialog(null)}
                 disabled={saving}
-                aria-label="Close"
-                className="rounded-md px-2 py-1 text-secondary hover:bg-background hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-azure disabled:opacity-50"
+                aria-label="Close dialog"
+                className="flex size-9 shrink-0 items-center justify-center rounded-lg text-secondary transition-colors hover:bg-background hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-azure disabled:opacity-50"
               >
-                Close
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 20 20"
+                  fill="none"
+                  className="size-4"
+                >
+                  <path
+                    d="m5 5 10 10M15 5 5 15"
+                    stroke="currentColor"
+                    strokeWidth="1.7"
+                    strokeLinecap="round"
+                  />
+                </svg>
               </button>
             </div>
 
             {actionError && (
               <p
                 role="alert"
-                className="mb-4 rounded-lg border border-danger/20 bg-danger-surface px-3 py-2.5 text-sm text-danger"
+                className="mt-5 rounded-lg border border-danger/20 bg-danger-surface px-3 py-2.5 text-sm text-danger"
               >
                 {actionError}
               </p>
             )}
 
             {dialog === "task" ? (
-              <form onSubmit={createTask} className="space-y-4">
+              <form onSubmit={createTask} className="space-y-5 pt-5">
                 <TaskFormFields
                   values={taskForm}
                   onChange={changeTaskForm}
@@ -606,19 +629,33 @@ export default function DailyDashboard({
                   disabled={saving}
                   autoFocusTitle
                 />
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-brand-azure px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-brand-blue focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-azure disabled:cursor-wait disabled:opacity-60"
-                >
-                  {saving ? "Adding task…" : "Add task"}
-                </button>
+                <div className="flex justify-end gap-3 border-t border-border pt-5">
+                  <button
+                    type="button"
+                    onClick={() => setDialog(null)}
+                    disabled={saving}
+                    className="rounded-lg border border-border bg-background px-4 py-2.5 text-sm font-medium text-foreground transition-colors hover:bg-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-azure disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    className="inline-flex items-center justify-center gap-2 rounded-lg bg-brand-azure px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-brand-blue focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-azure disabled:cursor-wait disabled:opacity-60"
+                  >
+                    {saving ? "Adding task…" : "Add task"}
+                  </button>
+                </div>
               </form>
             ) : (
-              <form onSubmit={createEvent} className="space-y-4">
-                <label className="block text-sm font-medium">
+              <form onSubmit={createEvent} className="space-y-5 pt-5">
+                <label
+                  htmlFor="quick-event-title"
+                  className="block text-sm font-medium"
+                >
                   Event title
                   <input
+                    id="quick-event-title"
                     value={eventTitle}
                     onChange={(event) => setEventTitle(event.target.value)}
                     className={fieldClassName}
@@ -627,10 +664,14 @@ export default function DailyDashboard({
                     autoFocus
                   />
                 </label>
-                <label className="block text-sm font-medium">
+                <label
+                  htmlFor="quick-event-description"
+                  className="block text-sm font-medium"
+                >
                   Description{" "}
                   <span className="font-normal text-muted">(optional)</span>
                   <textarea
+                    id="quick-event-description"
                     value={eventDescription}
                     onChange={(event) =>
                       setEventDescription(event.target.value)
@@ -664,13 +705,23 @@ export default function DailyDashboard({
                 <p className="text-xs text-muted">
                   Times use your profile timezone ({user.timeZone}).
                 </p>
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-brand-azure px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-brand-blue focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-azure disabled:cursor-wait disabled:opacity-60"
-                >
-                  {saving ? "Scheduling event…" : "Schedule event"}
-                </button>
+                <div className="flex justify-end gap-3 border-t border-border pt-5">
+                  <button
+                    type="button"
+                    onClick={() => setDialog(null)}
+                    disabled={saving}
+                    className="rounded-lg border border-border bg-background px-4 py-2.5 text-sm font-medium text-foreground transition-colors hover:bg-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-azure disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    className="inline-flex items-center justify-center gap-2 rounded-lg bg-brand-azure px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-brand-blue focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-azure disabled:cursor-wait disabled:opacity-60"
+                  >
+                    {saving ? "Scheduling event…" : "Schedule event"}
+                  </button>
+                </div>
               </form>
             )}
           </section>

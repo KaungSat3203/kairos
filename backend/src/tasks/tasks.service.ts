@@ -18,7 +18,11 @@ export class TasksService {
     private readonly usersRepository: UsersRepository,
   ) {}
 
-  async create(userId: string, createTaskDto: CreateTaskDto) {
+  async create(
+    userId: string,
+    createTaskDto: CreateTaskDto,
+    aiIdempotencyKey?: string,
+  ) {
     if (!createTaskDto.title.trim()) {
       throw new BadRequestException('Task title is required');
     }
@@ -30,14 +34,21 @@ export class TasksService {
       },
       timeZone,
     );
-    const task = await this.tasksRepository.create(userId, {
+    const data = {
       title: createTaskDto.title.trim(),
       description: createTaskDto.description,
       priority: createTaskDto.priority,
       dueDate: createTaskDto.dueDate,
       dueTime: createTaskDto.dueTime,
-    });
+    };
+    const task = aiIdempotencyKey
+      ? await this.tasksRepository.create(userId, data, aiIdempotencyKey)
+      : await this.tasksRepository.create(userId, data);
     return this.withDeadline(task, timeZone);
+  }
+
+  async findByTitle(userId: string, title: string) {
+    return this.tasksRepository.findByTitle(userId, title.trim());
   }
 
   async findAll(userId: string, query: ListTasksQueryDto) {
@@ -189,10 +200,7 @@ export class TasksService {
 
   private withDeadline<
     T extends { dueDate: string | null; dueTime: string | null },
-  >(
-    task: T,
-    timeZone: string,
-  ) {
+  >(task: T, timeZone: string) {
     return {
       ...task,
       isOverdue:

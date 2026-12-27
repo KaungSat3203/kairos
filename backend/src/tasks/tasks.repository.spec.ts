@@ -1,5 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { Prisma } from '../generated/prisma/client.js';
 import { TasksRepository } from './tasks.repository.js';
 
 describe('TasksRepository', () => {
@@ -69,6 +70,41 @@ describe('TasksRepository', () => {
         dueDate: new Date('2026-12-31T00:00:00.000Z'),
         dueTime: undefined,
       },
+    });
+  });
+
+  it('returns the original AI-created task when an idempotency key is retried', async () => {
+    const existing = {
+      id: 'task_123',
+      title: 'Send the proposal',
+      description: null,
+      completed: false,
+      priority: 'medium',
+      dueDate: null,
+      dueTime: null,
+      aiIdempotencyKey: 'stable-key',
+      createdAt: new Date('2026-01-01T00:00:00.000Z'),
+      updatedAt: new Date('2026-01-01T00:00:00.000Z'),
+    };
+    prisma.task.create.mockRejectedValue(
+      new Prisma.PrismaClientKnownRequestError('Duplicate key', {
+        code: 'P2002',
+        clientVersion: 'test',
+      }),
+    );
+    prisma.task.findUnique.mockResolvedValue(existing);
+
+    await expect(
+      repository.create(userId, { title: 'Send the proposal' }, 'stable-key'),
+    ).resolves.toMatchObject({ id: existing.id, title: existing.title });
+    expect(prisma.task.findUnique).toHaveBeenCalledWith({
+      where: { aiIdempotencyKey: 'stable-key' },
+    });
+    expect(prisma.task.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        userId,
+        aiIdempotencyKey: 'stable-key',
+      }),
     });
   });
 
@@ -187,6 +223,34 @@ describe('TasksRepository', () => {
         { createdAt: 'asc' },
         { id: 'asc' },
       ],
+    });
+  });
+
+  it('searches task titles within the owner scope', async () => {
+    prisma.task.findMany.mockResolvedValue([
+      {
+        id: 'task_123',
+        title: 'Prepare for interview',
+        description: null,
+        completed: false,
+        priority: 'medium',
+        dueDate: null,
+        dueTime: null,
+        aiIdempotencyKey: null,
+        createdAt: new Date('2026-01-01T00:00:00.000Z'),
+        updatedAt: new Date('2026-01-01T00:00:00.000Z'),
+      },
+    ]);
+
+    await expect(
+      repository.findByTitle(userId, 'Prepare for interview'),
+    ).resolves.toMatchObject([{ title: 'Prepare for interview' }]);
+    expect(prisma.task.findMany).toHaveBeenCalledWith({
+      where: {
+        userId,
+        title: { contains: 'Prepare for interview', mode: 'insensitive' },
+      },
+      orderBy: [{ completed: 'asc' }, { updatedAt: 'desc' }, { id: 'desc' }],
     });
   });
 

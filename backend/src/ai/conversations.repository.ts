@@ -14,11 +14,7 @@ export class ConversationsRepository {
   findAll(userId: string) {
     return this.prisma.conversation.findMany({
       where: { userId },
-      orderBy: [
-        { isPinned: 'desc' },
-        { updatedAt: 'desc' },
-        { id: 'desc' },
-      ],
+      orderBy: [{ isPinned: 'desc' }, { updatedAt: 'desc' }, { id: 'desc' }],
     });
   }
 
@@ -43,6 +39,41 @@ export class ConversationsRepository {
     return this.prisma.conversation.update({
       where: { id, userId },
       data,
+    });
+  }
+
+  findPendingTaskDeletion(userId: string, id: string) {
+    return this.prisma.conversation.findUnique({
+      where: { id, userId },
+      select: {
+        pendingTaskDeletionId: true,
+        pendingTaskDeletionExpiresAt: true,
+      },
+    });
+  }
+
+  setPendingTaskDeletion(
+    userId: string,
+    id: string,
+    taskId: string,
+    expiresAt: Date,
+  ) {
+    return this.prisma.conversation.update({
+      where: { id, userId },
+      data: {
+        pendingTaskDeletionId: taskId,
+        pendingTaskDeletionExpiresAt: expiresAt,
+      },
+    });
+  }
+
+  clearPendingTaskDeletion(userId: string, id: string) {
+    return this.prisma.conversation.updateMany({
+      where: { id, userId },
+      data: {
+        pendingTaskDeletionId: null,
+        pendingTaskDeletionExpiresAt: null,
+      },
     });
   }
 }

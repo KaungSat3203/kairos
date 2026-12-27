@@ -5,18 +5,19 @@ enum TaskPriority {
 }
 
 model Task {
-  id          String       @id @default(cuid())
-  userId      String
-  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
-  title       String
-  description String?
-  completed   Boolean      @default(false)
-  completedAt DateTime?    @db.Timestamptz(3)
-  priority    TaskPriority @default(medium)
-  dueDate     DateTime?    @db.Date
-  dueTime     DateTime?    @db.Time(0)
-  createdAt   DateTime     @default(now()) @db.Timestamptz(3)
-  updatedAt   DateTime     @updatedAt @db.Timestamptz(3)
+  id               String       @id @default(cuid())
+  userId           String
+  user             User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title            String
+  description      String?
+  completed        Boolean      @default(false)
+  completedAt      DateTime?    @db.Timestamptz(3)
+  aiIdempotencyKey String?      @unique
+  priority         TaskPriority @default(medium)
+  dueDate          DateTime?    @db.Date
+  dueTime          DateTime?    @db.Time(0)
+  createdAt        DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime     @updatedAt @db.Timestamptz(3)
 
   @@index([userId, completed, completedAt])
 }

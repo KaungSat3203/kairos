@@ -143,6 +143,19 @@ export class EventsService {
     originalStartAt: string,
     data: UpdateEventDto,
   ) {
+    const event = await this.findScheduledByReference(
+      userId,
+      title,
+      originalStartAt,
+    );
+    return this.update(userId, event.id, data);
+  }
+
+  async findScheduledByReference(
+    userId: string,
+    title: string,
+    originalStartAt: string,
+  ) {
     const timeZone = await this.getUserTimeZone(userId);
     const originalStart = localDateTimeToDate(originalStartAt, timeZone);
     const event = await this.eventsRepository.findScheduledByTitleAndStart(
@@ -151,7 +164,7 @@ export class EventsService {
       originalStart,
     );
     if (!event) throw new NotFoundException('Event not found');
-    return this.update(userId, event.id, data);
+    return event;
   }
 
   async cancel(userId: string, id: string) {
@@ -171,6 +184,11 @@ export class EventsService {
       }
       throw error;
     }
+  }
+
+  async cancelByReference(userId: string, title: string, startAt: string) {
+    const event = await this.findScheduledByReference(userId, title, startAt);
+    return this.cancel(userId, event.id);
   }
 
   async getSchedule(userId: string, query: ScheduleQueryDto) {

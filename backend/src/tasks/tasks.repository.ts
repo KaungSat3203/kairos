@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { CreateTaskDto } from './dto/create-task.dto.js';
 import { ListTasksQueryDto } from './dto/list-tasks-query.dto.js';
@@ -20,11 +21,16 @@ function toDueTime(value: string | null | undefined) {
   return new Date(`1970-01-01T${value}:00.000Z`);
 }
 
-function serializeTask<T extends { dueDate: Date | null; dueTime: Date | null }>(
-  task: T,
-) {
+function serializeTask<
+  T extends {
+    dueDate: Date | null;
+    dueTime: Date | null;
+    aiIdempotencyKey?: string | null;
+  },
+>(task: T) {
+  const { aiIdempotencyKey: _aiIdempotencyKey, ...safeTask } = task;
   return {
-    ...task,
+    ...safeTask,
     dueDate: task.dueDate?.toISOString().slice(0, 10) ?? null,
     dueTime: task.dueTime?.toISOString().slice(11, 16) ?? null,
   };
@@ -34,18 +40,45 @@ function serializeTask<T extends { dueDate: Date | null; dueTime: Date | null }>
 export class TasksRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  async create(userId: string, data: CreateTaskDto) {
-    const task = await this.prisma.task.create({
-      data: {
-        userId,
-        title: data.title,
-        description: data.description,
-        priority: data.priority,
-        dueDate: toDueDate(data.dueDate),
-        dueTime: toDueTime(data.dueTime),
-      },
-    });
+  async create(userId: string, data: CreateTaskDto, aiIdempotencyKey?: string) {
+    let task;
+    try {
+      task = await this.prisma.task.create({
+        data: {
+          userId,
+          title: data.title,
+          description: data.description,
+          priority: data.priority,
+          dueDate: toDueDate(data.dueDate),
+          dueTime: toDueTime(data.dueTime),
+          ...(aiIdempotencyKey ? { aiIdempotencyKey } : {}),
+        },
+      });
+    } catch (error) {
+      if (
+        !aiIdempotencyKey ||
+        !(error instanceof Prisma.PrismaClientKnownRequestError) ||
+        error.code !== 'P2002'
+      ) {
+        throw error;
+      }
+      task = await this.prisma.task.findUnique({
+        where: { aiIdempotencyKey },
+      });
+      if (!task) throw error;
+    }
     return serializeTask(task);
+  }
+
+  async findByTitle(userId: string, title: string) {
+    const tasks = await this.prisma.task.findMany({
+      where: {
+        userId,
+        title: { contains: title, mode: 'insensitive' },
+      },
+      orderBy: [{ completed: 'asc' }, { updatedAt: 'desc' }, { id: 'desc' }],
+    });
+    return tasks.map(serializeTask);
   }
 
   async findAll(

@@ -43,7 +43,7 @@ export type PlannedItem = PlannedTaskItem | PlannedEventItem;
 
 @Injectable()
 export class PlannedService {
-  private readonly historyPageSize = 10;
+  private readonly historyPageSize = 5;
 
   constructor(
     private readonly tasksService: TasksService,

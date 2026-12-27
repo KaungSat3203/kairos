@@ -11,6 +11,7 @@ describe('TasksService', () => {
   let tasksRepository: {
     create: ReturnType<typeof vi.fn>;
     findAll: ReturnType<typeof vi.fn>;
+    findByTitle: ReturnType<typeof vi.fn>;
     findById: ReturnType<typeof vi.fn>;
     update: ReturnType<typeof vi.fn>;
     delete: ReturnType<typeof vi.fn>;
@@ -21,6 +22,7 @@ describe('TasksService', () => {
     tasksRepository = {
       create: vi.fn(),
       findAll: vi.fn(),
+      findByTitle: vi.fn(),
       findById: vi.fn(),
       update: vi.fn(),
       delete: vi.fn(),
@@ -107,6 +109,22 @@ describe('TasksService', () => {
       isOverdue: false,
     });
     expect(tasksRepository.findById).toHaveBeenCalledWith(userId, task.id);
+  });
+
+  it('resolves matching task titles only inside the authenticated user scope', async () => {
+    const matches = [
+      { id: 'task_123', title: 'Prepare for interview' },
+      { id: 'task_124', title: 'Prepare for interview follow-up' },
+    ];
+    tasksRepository.findByTitle.mockResolvedValue(matches);
+
+    await expect(
+      service.findByTitle(userId, 'Prepare for interview'),
+    ).resolves.toEqual(matches);
+    expect(tasksRepository.findByTitle).toHaveBeenCalledWith(
+      userId,
+      'Prepare for interview',
+    );
   });
 
   it('throws NotFoundException when no task has that ID', async () => {

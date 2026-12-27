@@ -10,6 +10,7 @@ import { MessagesRepository } from './messages.repository.js';
 import { AiToolRegistry } from './ai-tool.registry.js';
 import { UpdateConversationDto } from './dto/update-conversation.dto.js';
 import { UsersRepository } from '../auth/users.repository.js';
+import { isExplicitDeletionConfirmation } from './delete-confirmation.js';
 
 const DEFAULT_HISTORY_LIMIT = 12;
 
@@ -111,6 +112,12 @@ export class AiService {
       conversation.id,
       this.historyLimit,
     );
+    if (!isExplicitDeletionConfirmation(message)) {
+      await this.conversationsRepository.clearPendingTaskDeletion?.(
+        userId,
+        conversation.id,
+      );
+    }
     const assistantContext =
       await this.usersRepository.findAssistantContext(userId);
     if (!assistantContext) throw new NotFoundException('User not found');
@@ -119,7 +126,11 @@ export class AiService {
       history.map(({ role, content }) => ({ role, content })),
       this.aiToolRegistry.definitions(),
       (name, argumentsJson) =>
-        this.aiToolRegistry.execute(name, argumentsJson, userId),
+        this.aiToolRegistry.execute(name, argumentsJson, userId, {
+          conversationId: conversation.id,
+          userMessage: message,
+          ...(clientMessageId ? { clientMessageId } : {}),
+        }),
       assistantContext.timeZone,
       assistantContext.aiName,
       {

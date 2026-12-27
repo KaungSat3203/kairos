@@ -375,8 +375,11 @@ describe('OpenAiProvider', () => {
     });
     const executeTool = vi.fn().mockResolvedValue({
       success: false,
-      code: 'SCHEDULE_CONFLICT',
-      conflicts: [{ id: 'existing', title: 'Team meeting' }],
+      error: {
+        code: 'SCHEDULE_CONFLICT',
+        message: 'This time overlaps with an existing event.',
+        details: { conflicts: [{ title: 'Team meeting' }] },
+      },
     });
 
     await expect(
@@ -388,7 +391,8 @@ describe('OpenAiProvider', () => {
         'Asia/Yangon',
       ),
     ).resolves.toEqual({
-      reply: 'That time conflicts with your team meeting.',
+      reply:
+        "I couldn't schedule that event. This time overlaps with an existing event.",
     });
 
     expect(executeTool).toHaveBeenCalledTimes(1);
@@ -407,6 +411,58 @@ describe('OpenAiProvider', () => {
         }),
       ]),
     );
+    expect(create.mock.calls[0][0].instructions).toContain(
+      'Never reveal database IDs, internal identifiers',
+    );
+    expect(create.mock.calls[0][0].instructions).toContain(
+      'If a tool result has success=false, treat the operation as not completed',
+    );
+  });
+
+  it('does not return an AI success claim after a failed tool call', async () => {
+    process.env.OPENAI_API_KEY = 'test-key';
+    const provider = new OpenAiProvider();
+    const create = vi
+      .fn()
+      .mockResolvedValueOnce({
+        id: 'response_delete',
+        output: [
+          {
+            type: 'function_call',
+            name: 'delete_task',
+            arguments: JSON.stringify({ taskTitle: 'Prepare for interview' }),
+            call_id: 'call_delete',
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        id: 'response_claim',
+        output: [],
+        output_text: 'The task was deleted successfully.',
+      });
+    Object.defineProperty(provider, 'client', {
+      configurable: true,
+      value: { responses: { create } },
+    });
+
+    await expect(
+      provider.chat(
+        'user_123',
+        [{ role: 'user', content: 'Delete Prepare for interview.' }],
+        [],
+        vi.fn().mockResolvedValue({
+          success: false,
+          error: {
+            code: 'CONFIRMATION_REQUIRED',
+            message: 'Confirmation is required.',
+            details: { title: 'Prepare for interview' },
+          },
+        }),
+      ),
+    ).resolves.toEqual({
+      reply:
+        'Would you like me to delete “Prepare for interview”? Please confirm before I remove it.',
+    });
   });
 
   it('rejects a response that keeps requesting tools beyond the turn limit', async () => {

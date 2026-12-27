@@ -180,6 +180,35 @@ describe('EventsService', () => {
     );
   });
 
+  it('cancels an event by its owner-scoped title and local start time', async () => {
+    const event = {
+      id: 'event_123',
+      title: 'Planning session',
+      status: 'scheduled',
+    };
+    const cancelled = { ...event, status: 'cancelled' };
+    eventsRepository.findScheduledByTitleAndStart.mockResolvedValue(event);
+    eventsRepository.findById.mockResolvedValue(event);
+    eventsRepository.cancel.mockResolvedValue(cancelled);
+
+    await expect(
+      service.cancelByReference(
+        'user_123',
+        'Planning session',
+        '2026-12-30T09:00',
+      ),
+    ).resolves.toEqual(cancelled);
+    expect(eventsRepository.findScheduledByTitleAndStart).toHaveBeenCalledWith(
+      'user_123',
+      'Planning session',
+      new Date('2026-12-30T02:30:00.000Z'),
+    );
+    expect(eventsRepository.cancel).toHaveBeenCalledWith(
+      'user_123',
+      'event_123',
+    );
+  });
+
   it('only records completed or missed outcomes after the event has ended', async () => {
     const current = {
       id: 'event_123',
