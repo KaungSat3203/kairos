@@ -67,13 +67,76 @@ export class ConversationsRepository {
     });
   }
 
-  clearPendingTaskDeletion(userId: string, id: string) {
+  clearPendingTaskDeletion(userId: string, id: string, taskId?: string) {
     return this.prisma.conversation.updateMany({
-      where: { id, userId },
+      where: {
+        id,
+        userId,
+        ...(taskId ? { pendingTaskDeletionId: taskId } : {}),
+      },
       data: {
         pendingTaskDeletionId: null,
         pendingTaskDeletionExpiresAt: null,
       },
+    });
+  }
+
+  expirePendingTaskDeletion(
+    userId: string,
+    id: string,
+    taskId: string,
+    now: Date,
+  ) {
+    return this.prisma.conversation.updateMany({
+      where: {
+        id,
+        userId,
+        pendingTaskDeletionId: taskId,
+        OR: [
+          { pendingTaskDeletionExpiresAt: null },
+          { pendingTaskDeletionExpiresAt: { lte: now } },
+        ],
+      },
+      data: {
+        pendingTaskDeletionId: null,
+        pendingTaskDeletionExpiresAt: null,
+      },
+    });
+  }
+
+  confirmPendingTaskDeletion(
+    userId: string,
+    id: string,
+    taskId: string,
+    now: Date,
+  ) {
+    return this.prisma.$transaction(async (transaction) => {
+      const claimed = await transaction.conversation.updateMany({
+        where: {
+          id,
+          userId,
+          pendingTaskDeletionId: taskId,
+          pendingTaskDeletionExpiresAt: { gt: now },
+        },
+        data: {
+          pendingTaskDeletionId: null,
+          pendingTaskDeletionExpiresAt: null,
+        },
+      });
+      if (claimed.count !== 1) return { status: 'not_pending' as const };
+
+      const task = await transaction.task.findFirst({
+        where: { id: taskId, userId },
+        select: { title: true },
+      });
+      if (!task) return { status: 'task_not_found' as const };
+
+      const deleted = await transaction.task.deleteMany({
+        where: { id: taskId, userId },
+      });
+      return deleted.count === 1
+        ? { status: 'deleted' as const, title: task.title }
+        : { status: 'task_not_found' as const };
     });
   }
 }

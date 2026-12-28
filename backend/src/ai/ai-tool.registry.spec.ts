@@ -93,7 +93,6 @@ function makeRegistry({
 const userId = 'user_123';
 const context = {
   conversationId: 'conversation_123',
-  userMessage: 'Delete Prepare for interview.',
   clientMessageId: 'client-message-123',
 };
 
@@ -338,32 +337,7 @@ describe('AiToolRegistry', () => {
     expect(tasksService.findByTitle).toHaveBeenCalledWith(userId, task.title);
     expect(tasksService.remove).not.toHaveBeenCalled();
 
-    const { conversationsRepository } = makeRegistry({ tasks: [task] });
-    conversationsRepository.findPendingTaskDeletion.mockResolvedValue({
-      pendingTaskDeletionId: task.id,
-      pendingTaskDeletionExpiresAt: new Date(Date.now() + 60_000),
-    });
-    const confirmationRegistry = new AiToolRegistry(
-      tasksService as never,
-      makeEventsService() as never,
-      conversationsRepository as never,
-    );
-    const confirmed = await confirmationRegistry.execute(
-      'delete_task',
-      JSON.stringify({ taskTitle: task.title }),
-      userId,
-      { ...context, userMessage: 'Yes.' },
-    );
-
-    expect(confirmed).toEqual({
-      success: true,
-      data: { title: task.title },
-    });
-    expect(tasksService.remove).toHaveBeenCalledWith(userId, task.id);
-    expect(
-      conversationsRepository.clearPendingTaskDeletion,
-    ).toHaveBeenCalledWith(userId, context.conversationId);
-    expect(JSON.stringify(confirmed)).not.toContain(task.id);
+    expect(tasksService.remove).not.toHaveBeenCalled();
   });
 
   it('asks for clarification when task titles are ambiguous', async () => {
@@ -422,11 +396,10 @@ describe('AiToolRegistry', () => {
     expect(tasksService.remove).not.toHaveBeenCalled();
   });
 
-  it('does not allow a confirmation for one task to delete a different task', async () => {
+  it('does not treat an LLM-generated delete tool call as confirmation', async () => {
     const taskA = createTask('First task');
-    const taskB = createTask('Second task');
     const { registry, tasksService, conversationsRepository } = makeRegistry({
-      tasks: [taskA, taskB],
+      tasks: [taskA],
     });
     conversationsRepository.findPendingTaskDeletion.mockResolvedValue({
       pendingTaskDeletionId: taskA.id,
@@ -435,16 +408,22 @@ describe('AiToolRegistry', () => {
 
     const result = await registry.execute(
       'delete_task',
-      JSON.stringify({ taskTitle: taskB.title }),
+      JSON.stringify({ taskTitle: taskA.title }),
       userId,
-      { ...context, userMessage: 'Yes.' },
+      context,
     );
 
     expect(result).toMatchObject({
       success: false,
-      error: { code: 'CONFIRMATION_MISMATCH' },
+      error: { code: 'CONFIRMATION_REQUIRED' },
     });
     expect(tasksService.remove).not.toHaveBeenCalled();
+    expect(conversationsRepository.setPendingTaskDeletion).toHaveBeenCalledWith(
+      userId,
+      context.conversationId,
+      taskA.id,
+      expect.any(Date),
+    );
   });
 
   it('uses the request key to make repeated task creation idempotent', async () => {

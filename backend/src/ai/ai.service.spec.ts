@@ -8,6 +8,59 @@ import { MessagesRepository } from './messages.repository.js';
 import { AiToolRegistry } from './ai-tool.registry.js';
 import { UsersRepository } from '../auth/users.repository.js';
 
+async function createDeletionConfirmationHarness({
+  pending,
+  deletionResult = { status: 'deleted', title: 'Prepare for interview' },
+}: {
+  pending: {
+    pendingTaskDeletionId: string | null;
+    pendingTaskDeletionExpiresAt: Date | null;
+  } | null;
+  deletionResult?: {
+    status: 'deleted' | 'task_not_found' | 'not_pending';
+    title?: string;
+  };
+}) {
+  const openAiProvider = { chat: vi.fn() };
+  const conversationsRepository = {
+    findById: vi.fn().mockResolvedValue({ id: 'conversation_123' }),
+    findPendingTaskDeletion: vi.fn().mockResolvedValue(pending),
+    expirePendingTaskDeletion: vi.fn().mockResolvedValue({ count: 1 }),
+    clearPendingTaskDeletion: vi.fn().mockResolvedValue({ count: 1 }),
+    confirmPendingTaskDeletion: vi.fn().mockResolvedValue(deletionResult),
+  };
+  const messagesRepository = {
+    create: vi.fn().mockResolvedValue({ id: 'message_123' }),
+    findByClientMessageId: vi.fn().mockResolvedValue([]),
+    findByConversation: vi.fn(),
+  };
+  const module = await Test.createTestingModule({
+    providers: [
+      AiService,
+      { provide: OpenAiProvider, useValue: openAiProvider },
+      {
+        provide: ConversationsRepository,
+        useValue: conversationsRepository,
+      },
+      { provide: MessagesRepository, useValue: messagesRepository },
+      {
+        provide: AiToolRegistry,
+        useValue: { definitions: vi.fn(), execute: vi.fn() },
+      },
+      {
+        provide: UsersRepository,
+        useValue: { findAssistantContext: vi.fn() },
+      },
+    ],
+  }).compile();
+  return {
+    service: module.get<AiService>(AiService),
+    openAiProvider,
+    conversationsRepository,
+    messagesRepository,
+  };
+}
+
 describe('AiService', () => {
   beforeEach(() => {
     delete process.env.AI_CONVERSATION_HISTORY_LIMIT;
@@ -24,6 +77,7 @@ describe('AiService', () => {
       }),
       findAll: vi.fn(),
       findById: vi.fn(),
+      findPendingTaskDeletion: vi.fn().mockResolvedValue(null),
       delete: vi.fn(),
       update: vi.fn(),
     };
@@ -119,6 +173,7 @@ describe('AiService', () => {
       create: vi.fn(),
       findAll: vi.fn(),
       findById: vi.fn().mockResolvedValue({ id: 'conversation_123' }),
+      findPendingTaskDeletion: vi.fn().mockResolvedValue(null),
       delete: vi.fn(),
       update: vi.fn(),
     };
@@ -202,6 +257,7 @@ describe('AiService', () => {
             create: vi.fn(),
             findAll: vi.fn(),
             findById: vi.fn().mockResolvedValue({ id: 'conversation_123' }),
+            findPendingTaskDeletion: vi.fn().mockResolvedValue(null),
             delete: vi.fn(),
             update: vi.fn(),
           },
@@ -240,6 +296,122 @@ describe('AiService', () => {
       clientMessageId,
     );
     expect(openAiProvider.chat).toHaveBeenCalledOnce();
+  });
+
+  it.each(['yes', 'yeah', 'ok', 'okay', 'confirm', 'go ahead'])(
+    'deterministically deletes the pending task after an affirmative "%s"',
+    async (message) => {
+      const { service, openAiProvider, conversationsRepository } =
+        await createDeletionConfirmationHarness({
+          pending: {
+            pendingTaskDeletionId: 'task_123',
+            pendingTaskDeletionExpiresAt: new Date(Date.now() + 60_000),
+          },
+        });
+
+      await expect(
+        service.chat('user_123', message, 'conversation_123'),
+      ).resolves.toEqual({
+        conversationId: 'conversation_123',
+        reply: 'Deleted the task “Prepare for interview”.',
+      });
+
+      expect(
+        conversationsRepository.confirmPendingTaskDeletion,
+      ).toHaveBeenCalledWith(
+        'user_123',
+        'conversation_123',
+        'task_123',
+        expect.any(Date),
+      );
+      expect(openAiProvider.chat).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['no', 'cancel', "don't", 'keep it'])(
+    'cancels the pending task deletion after "%s"',
+    async (message) => {
+      const { service, openAiProvider, conversationsRepository } =
+        await createDeletionConfirmationHarness({
+          pending: {
+            pendingTaskDeletionId: 'task_123',
+            pendingTaskDeletionExpiresAt: new Date(Date.now() + 60_000),
+          },
+        });
+
+      await expect(
+        service.chat('user_123', message, 'conversation_123'),
+      ).resolves.toEqual({
+        conversationId: 'conversation_123',
+        reply: 'Okay, I’ll keep the task. The deletion was canceled.',
+      });
+
+      expect(
+        conversationsRepository.clearPendingTaskDeletion,
+      ).toHaveBeenCalledWith('user_123', 'conversation_123', 'task_123');
+      expect(
+        conversationsRepository.confirmPendingTaskDeletion,
+      ).not.toHaveBeenCalled();
+      expect(openAiProvider.chat).not.toHaveBeenCalled();
+    },
+  );
+
+  it('keeps waiting for a clear answer when confirmation is ambiguous', async () => {
+    const { service, openAiProvider, conversationsRepository } =
+      await createDeletionConfirmationHarness({
+        pending: {
+          pendingTaskDeletionId: 'task_123',
+          pendingTaskDeletionExpiresAt: new Date(Date.now() + 60_000),
+        },
+      });
+
+    await expect(
+      service.chat('user_123', 'maybe later', 'conversation_123'),
+    ).resolves.toEqual({
+      conversationId: 'conversation_123',
+      reply:
+        'I’m still waiting for your confirmation to delete the task. Reply yes to delete it, or no to keep it.',
+    });
+
+    expect(
+      conversationsRepository.clearPendingTaskDeletion,
+    ).not.toHaveBeenCalled();
+    expect(
+      conversationsRepository.confirmPendingTaskDeletion,
+    ).not.toHaveBeenCalled();
+    expect(openAiProvider.chat).not.toHaveBeenCalled();
+  });
+
+  it('expires stale confirmations without attempting deletion', async () => {
+    const expiredAt = new Date(Date.now() - 1_000);
+    const { service, openAiProvider, conversationsRepository } =
+      await createDeletionConfirmationHarness({
+        pending: {
+          pendingTaskDeletionId: 'task_123',
+          pendingTaskDeletionExpiresAt: expiredAt,
+        },
+      });
+
+    await expect(
+      service.chat('user_123', 'yes', 'conversation_123'),
+    ).resolves.toEqual({
+      conversationId: 'conversation_123',
+      reply:
+        'That deletion confirmation has expired. If you still want to delete the task, please ask me again.',
+    });
+
+    expect(
+      conversationsRepository.expirePendingTaskDeletion,
+    ).toHaveBeenCalledWith(
+      'user_123',
+      'conversation_123',
+      'task_123',
+      expect.any(Date),
+    );
+    expect(
+      conversationsRepository.confirmPendingTaskDeletion,
+    ).not.toHaveBeenCalled();
+    expect(openAiProvider.chat).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -298,6 +470,7 @@ describe('AiService', () => {
       create: vi.fn(),
       findAll: vi.fn(),
       findById: vi.fn().mockResolvedValue({ id: 'conversation_123' }),
+      findPendingTaskDeletion: vi.fn().mockResolvedValue(null),
       delete: vi.fn(),
       update: vi.fn(),
     };

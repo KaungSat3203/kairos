@@ -9,7 +9,6 @@ import {
 import { performance } from 'node:perf_hooks';
 import { Prisma } from '../generated/prisma/client.js';
 import { ConversationsRepository } from './conversations.repository.js';
-import { isExplicitDeletionConfirmation } from './delete-confirmation.js';
 import { EventsService } from '../events/events.service.js';
 import {
   dateToLocalDateTime,
@@ -30,7 +29,6 @@ export interface AiToolDefinition {
 
 export type AiToolContext = {
   conversationId: string;
-  userMessage: string;
   clientMessageId?: string;
 };
 
@@ -679,39 +677,7 @@ export class AiToolRegistry {
           { title: resolution.task.title },
         );
       }
-      const pending =
-        await this.conversationsRepository.findPendingTaskDeletion(
-          userId,
-          context.conversationId,
-        );
       const now = new Date();
-      const pendingIsActive = Boolean(
-        pending?.pendingTaskDeletionId &&
-        pending.pendingTaskDeletionExpiresAt &&
-        pending.pendingTaskDeletionExpiresAt > now,
-      );
-      if (
-        pendingIsActive &&
-        pending?.pendingTaskDeletionId === resolution.task.id &&
-        isExplicitDeletionConfirmation(context.userMessage)
-      ) {
-        await this.tasksService.remove(userId, resolution.task.id);
-        await this.conversationsRepository.clearPendingTaskDeletion(
-          userId,
-          context.conversationId,
-        );
-        return success({ title: resolution.task.title });
-      }
-      if (
-        pendingIsActive &&
-        isExplicitDeletionConfirmation(context.userMessage) &&
-        pending?.pendingTaskDeletionId !== resolution.task.id
-      ) {
-        return failure(
-          'CONFIRMATION_MISMATCH',
-          'That confirmation does not apply to the selected task. Ask the user to confirm the intended task.',
-        );
-      }
       await this.conversationsRepository.setPendingTaskDeletion(
         userId,
         context.conversationId,

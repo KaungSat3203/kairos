@@ -10,7 +10,7 @@ import { MessagesRepository } from './messages.repository.js';
 import { AiToolRegistry } from './ai-tool.registry.js';
 import { UpdateConversationDto } from './dto/update-conversation.dto.js';
 import { UsersRepository } from '../auth/users.repository.js';
-import { isExplicitDeletionConfirmation } from './delete-confirmation.js';
+import { classifyDeletionConfirmation } from './delete-confirmation.js';
 
 const DEFAULT_HISTORY_LIMIT = 12;
 
@@ -108,16 +108,69 @@ export class AiService {
         await this.messagesRepository.create(conversation.id, 'user', message);
       }
     }
+    const pendingDeletion =
+      await this.conversationsRepository.findPendingTaskDeletion(
+        userId,
+        conversation.id,
+      );
+    if (pendingDeletion?.pendingTaskDeletionId) {
+      const taskId = pendingDeletion.pendingTaskDeletionId;
+      const now = new Date();
+      const expiresAt = pendingDeletion.pendingTaskDeletionExpiresAt;
+      if (!expiresAt || expiresAt <= now) {
+        await this.conversationsRepository.expirePendingTaskDeletion(
+          userId,
+          conversation.id,
+          taskId,
+          now,
+        );
+        return this.persistDirectReply(
+          conversation.id,
+          'That deletion confirmation has expired. If you still want to delete the task, please ask me again.',
+          clientMessageId,
+        );
+      }
+
+      const confirmation = classifyDeletionConfirmation(message);
+      if (confirmation === 'negative') {
+        await this.conversationsRepository.clearPendingTaskDeletion(
+          userId,
+          conversation.id,
+          taskId,
+        );
+        return this.persistDirectReply(
+          conversation.id,
+          'Okay, I’ll keep the task. The deletion was canceled.',
+          clientMessageId,
+        );
+      }
+      if (confirmation === 'affirmative') {
+        const result =
+          await this.conversationsRepository.confirmPendingTaskDeletion(
+            userId,
+            conversation.id,
+            taskId,
+            now,
+          );
+        const reply =
+          result.status === 'deleted'
+            ? `Deleted the task “${result.title}”.`
+            : result.status === 'task_not_found'
+              ? 'I could not find that task in your account, so nothing was deleted.'
+              : 'That deletion confirmation is no longer active. Nothing was deleted.';
+        return this.persistDirectReply(conversation.id, reply, clientMessageId);
+      }
+      return this.persistDirectReply(
+        conversation.id,
+        'I’m still waiting for your confirmation to delete the task. Reply yes to delete it, or no to keep it.',
+        clientMessageId,
+      );
+    }
+
     const history = await this.messagesRepository.findByConversation(
       conversation.id,
       this.historyLimit,
     );
-    if (!isExplicitDeletionConfirmation(message)) {
-      await this.conversationsRepository.clearPendingTaskDeletion?.(
-        userId,
-        conversation.id,
-      );
-    }
     const assistantContext =
       await this.usersRepository.findAssistantContext(userId);
     if (!assistantContext) throw new NotFoundException('User not found');
@@ -128,7 +181,6 @@ export class AiService {
       (name, argumentsJson) =>
         this.aiToolRegistry.execute(name, argumentsJson, userId, {
           conversationId: conversation.id,
-          userMessage: message,
           ...(clientMessageId ? { clientMessageId } : {}),
         }),
       assistantContext.timeZone,
@@ -156,6 +208,24 @@ export class AiService {
       );
     }
     return { conversationId: conversation.id, reply: response.reply };
+  }
+
+  private async persistDirectReply(
+    conversationId: string,
+    reply: string,
+    clientMessageId?: string,
+  ) {
+    if (clientMessageId) {
+      await this.messagesRepository.create(
+        conversationId,
+        'assistant',
+        reply,
+        clientMessageId,
+      );
+    } else {
+      await this.messagesRepository.create(conversationId, 'assistant', reply);
+    }
+    return { conversationId, reply };
   }
 
   createConversation(userId: string, title?: string) {
